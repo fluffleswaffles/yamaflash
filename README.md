@@ -4,6 +4,24 @@ This is a test app for flashing BB5-based phones via a web page. Mostly decompil
 
 Will be used with rapuyama-linux if works.
 
+## Browser
+
+```sh
+npm ci
+npm start
+```
+
+Open http://127.0.0.1:8080/browser/. Serve the project root, not `browser/`:
+the firmware checker imports `@noble/hashes` from `node_modules/`.
+
+On Linux, WebUSB cannot detach kernel drivers. If `claimInterface` fails,
+check the selected interface with `lsusb -t` and close other apps using it
+(including an MTP mount). Do not unload USB/HID drivers or unbind the USB
+controller: this can take the laptop keyboard down too.
+
+Normal E6 USB mode is not ROM mode. The ROM handshake requires `0421:0106`;
+choosing an EP0 route does not switch the phone into ROM mode.
+
 ## CLI (Python 3.10+)
 
 ```sh

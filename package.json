@@ -1,0 +1,30 @@
+{
+  "name": "yamaflash",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./firmware": "./browser/firmware.js",
+    "./webusb": "./browser/webusb.js",
+    "./rapu-rom": "./browser/rapu-rom.js",
+    "./rapu-loader": "./browser/rapu-loader.js",
+    "./rapu-identity": "./browser/rapu-identity.js",
+    "./rapu-selection": "./browser/rapu-selection.js",
+    "./rapu-startup": "./browser/rapu-startup.js",
+    "./rapu-stages": "./browser/rapu-stages.js",
+    "./rapu-responses": "./browser/rapu-responses.js",
+    "./fur": "./browser/fur.js",
+    "./fur-stream": "./browser/fur-stream.js",
+    "./fur-data": "./browser/fur-data.js",
+    "./flash-record": "./browser/flash-record.js",
+    "./flash-metadata": "./browser/flash-metadata.js",
+    "./fpsx-plan": "./browser/fpsx-plan.js"
+  },
+  "scripts": {
+    "start": "python3 -m http.server 8080 --bind 127.0.0.1 --directory .",
+    "test": "node --test browser/tests/*.test.js"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0"
+  }
+}

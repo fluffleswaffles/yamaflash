@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yamaflash</title>
+<link rel="icon" href="data:,">
+<style>
+  body { max-width: 64rem; margin: 3rem auto; padding: 0 1rem; font: 1rem system-ui; }
+  button, input { font: inherit; margin: .5rem 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eee; padding: 1rem; }
+</style>
+<h1>Yamaflash</h1>
+<button id="usb-choose">Select USB device</button>
+<label>Bulk route <select id="usb-route" disabled></select></label>
+<button id="usb-open" disabled>Open</button>
+<button id="usb-close" disabled>Close</button>
+<p>
+  <label><input id="usb-rom-consent" type="checkbox"> I accept all risks associated</label>
+  <button id="usb-rom" disabled>Start ROM handshake</button>
+</p>
+<p>
+  <label>Size IN <input id="usb-length" type="number" value="64" min="1" max="1048576"></label>
+  <button id="usb-read" disabled>Read bulk IN</button>
+</p>
+<p>
+  <label>Bulk OUT (hex) <input id="usb-hex" placeholder="bytes" autocomplete="off"></label>
+</p>
+<p><label><input id="usb-consent" type="checkbox"> I accept all risks associated</label>
+  <button id="usb-write" disabled>Send bulk OUT</button>
+</p>
+<p id="usb-status" role="status" aria-live="polite">No device was chosen</p>
+<pre id="usb-result"></pre>
+<h2>Firmware check</h2>
+<p>Check FG/FPSX firmware</p>
+<label>FW file <input id="file" type="file"></label>
+<button id="cancel" disabled>Cancel</button>
+<p id="status" role="status" aria-live="polite">Choose file</p>
+<pre id="result"></pre>
+<script type="importmap">{"imports":{"@noble/hashes/sha2.js":"../node_modules/@noble/hashes/sha2.js"}}</script>
+<script type="module" src="./main.js"></script>
+<script type="module" src="./usb-ui.js"></script>
+</html>
