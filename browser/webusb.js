@@ -308,6 +308,51 @@ export class WebUsbTransport {
     }
   }
 
+  async withExclusiveBulk(callback) {
+    this.#ready();
+    if (typeof callback !== "function") throw new TypeError("expected a transaction callback");
+    if (this.#pending) throw new UsbTransportError("native operations still pending", "BUSY");
+    const token = {};
+    this.#exclusive = token;
+    const guard = () => {
+      if (this.#exclusive !== token) throw new UsbTransportError("transaction already ended", "STATE");
+      this.#ready(true);
+    };
+    const io = Object.freeze({
+      read: (length, options) => {
+        guard();
+        if (this.#route.inEndpoint === undefined) throw new UsbTransportError("route has no bulk in endpoint", "ROUTE");
+        integer(length, 1, this.#maxTransfer, "length");
+        return this.#operation("in", () => this.#device.transferIn(this.#route.inEndpoint, length), (result) => {
+          if (result.status !== "ok" || !(result.data instanceof DataView) || result.data.byteLength > length) throw new UsbTransportError(`bulk in failed (${result.status})`, "TRANSFER");
+          return new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength).slice();
+        }, options);
+      },
+      write: (data, options) => {
+        guard();
+        if (this.#route.outEndpoint === undefined) throw new UsbTransportError("route has no bulk out endpoint", "ROUTE");
+        if (!(data instanceof Uint8Array)) throw new TypeError("write expects uint8array");
+        integer(data.byteLength, 1, this.#maxTransfer, "data length");
+        const copy = data.slice();
+        return this.#operation("out", () => this.#device.transferOut(this.#route.outEndpoint, copy), (result) => {
+          if (result.status !== "ok" || result.bytesWritten !== copy.length) throw new UsbTransportError(`bulk out failed or short (${result.status}, ${result.bytesWritten}/${copy.length})`, "TRANSFER");
+          return { bytesWritten: result.bytesWritten, flashVerified: false };
+        }, options);
+      },
+    });
+    try {
+      const result = await callback(io);
+      guard();
+      if (this.#pending) throw new UsbTransportError("transaction left native i/o pending", "PENDING");
+      return result;
+    } catch (error) {
+      this.#poison(error);
+      throw error;
+    } finally {
+      this.#exclusive = undefined;
+    }
+  }
+
   close({ timeoutMs = this.#timeout } = {}) {
     integer(timeoutMs, 1, 0x7fffffff, "timeoutMs");
     if (this.#closePromise) return this.#closePromise;

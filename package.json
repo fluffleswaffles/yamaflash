@@ -6,6 +6,7 @@
   "exports": {
     "./firmware": "./browser/firmware.js",
     "./webusb": "./browser/webusb.js",
+    "./symbian-reboot": "./browser/symbian-reboot.js",
     "./rapu-rom": "./browser/rapu-rom.js",
     "./rapu-loader": "./browser/rapu-loader.js",
     "./rapu-identity": "./browser/rapu-identity.js",

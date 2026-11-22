@@ -36,6 +36,11 @@ test("20-byte ASIC selection key uses bytes 12..19, not the full ASIC ID", () =>
   assert.equal(parseRapuRomIdentity(complete(20)).identity.asicSelectionId, "0c0d0e0f10111213");
 });
 
+test("one-byte ASIC mode decodes without padding", () => {
+  const result = parseRapuRomIdentity(envelope([[0x13, Uint8Array.of(1)]]));
+  assert.equal(result.identity.asicMode, "01");
+});
+
 test("unknown records, empty unknown values, and a 16-bit little-endian length", () => {
   const raw = envelope([[0x99, value(256, 0x7a)]]);
   assert.deepEqual([...raw.slice(2, 5)], [0x99, 1, 1]);
@@ -61,7 +66,7 @@ test("all truncations fail", () => {
 });
 
 test("ambiguous identities and unsupported known lengths are not accepted", () => {
-  for (const [tag, size] of [[1, 8], [2, 3], [0x12, 19], [0x13, 1], [0x14, 20], [0x15, 7]]) { assert.throws(() => parseRapuRomIdentity(envelope([[tag, value(size, 1)]])), /length/); }
+  for (const [tag, size] of [[1, 8], [2, 3], [0x12, 19], [0x13, 0], [0x13, 3], [0x14, 20], [0x15, 7]]) { assert.throws(() => parseRapuRomIdentity(envelope([[tag, value(size, 1)]])), /length/, `tag ${tag}, size ${size}`); }
   assert.throws(() => parseRapuRomIdentity(envelope([[0x14, value(16, 1)], [0x14, value(16, 1)]])), /duplicate/);
   const zeroRoot = parseRapuRomIdentity(envelope([[0x14, value(16, 0)]]));
   assert.equal(zeroRoot.nonzeroRootIdentifier, false);

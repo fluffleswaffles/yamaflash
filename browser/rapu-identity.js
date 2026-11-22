@@ -3,7 +3,7 @@ const fields = new Map([
   [0x01, { name: "asicId", sizes: [16, 20] }],
   [0x02, { name: "chipId", sizes: [4], repeated: true }],
   [0x12, { name: "publicId", sizes: [20] }],
-  [0x13, { name: "asicMode", sizes: [2] }],
+  [0x13, { name: "asicMode", sizes: [1, 2] }],
   [0x14, { name: "rootIdentifier", sizes: [16] }],
   [0x15, { name: "romId", sizes: [8] }],
 ]);

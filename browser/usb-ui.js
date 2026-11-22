@@ -1,5 +1,6 @@
 import { requestNokiaDevice, bulkRoutes, interfaceRoutes, WebUsbTransport } from "./webusb.js";
 import { RapuRomSession } from "./rapu-rom.js";
+import { initPhoneUi } from "./phone-connect.js";
 
 const element = (name) => document.querySelector(`#usb-${name}`);
 const choose = element("choose"), route = element("route"), open = element("open");
@@ -8,6 +9,8 @@ const consent = element("consent"), status = element("status"), output = element
 const rom = element("rom"), romConsent = element("rom-consent");
 let device, routes = [], transport, romSession;
 let reading = false, writing = false, opening = false, closing = false, identifying = false;
+
+let phoneUi;
 
 function refresh() {
   const state = transport?.snapshot.state;
@@ -19,6 +22,7 @@ function refresh() {
   read.disabled = state !== "open" || reading || closing || identifying || selected?.inEndpoint === undefined;
   write.disabled = state !== "open" || writing || closing || identifying || !consent.checked || selected?.outEndpoint === undefined;
   rom.disabled = state !== "open" || reading || writing || closing || identifying || !romConsent.checked || device?.productId !== 0x0106 || romSession?.state !== "idle";
+  phoneUi?.refresh(Boolean(opening || closing || reading || writing || identifying || (transport && state !== "closed")));
 }
 
 function showError(error) {
@@ -140,3 +144,6 @@ if (!globalThis.navigator?.usb) {
   choose.disabled = true;
   status.textContent = "WebUSB unavailable. Use Chromium on HTTPS or localhost.";
 }
+
+phoneUi = initPhoneUi();
+refresh();
