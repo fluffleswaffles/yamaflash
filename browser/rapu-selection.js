@@ -11,6 +11,18 @@ export const RAPU_ASIC_SELECTION_IDS = Object.freeze(
   [...new Set(tables.flatMap((table) => table.toLowerCase().match(/.{16}/g)))].sort(),
 );
 const supported = new Set(RAPU_ASIC_SELECTION_IDS);
+const v11 = new Set(tables[2].toLowerCase().match(/.{16}/g));
+
+export function describeRapuLoaderCandidates(asicSelectionId) {
+  if (!supported.has(asicSelectionId)) return null;
+  const family = v11.has(asicSelectionId) ? "RAPUv11" : "RAPUv21";
+  return {
+    family, asicSelectionId,
+    secondbootFile: `${family}_2nd.fg`, algorithmFile: `${family}_XSR17_alg.fg`,
+    scope: "standard Flash directory; ASIC-only candidates",
+    flashIdVerified: false, loaderSelectionVerified: false, uploadAuthorized: false,
+  };
+}
 
 export const RAPU_FIRST_STAGE_SHA256 = "355bf6ee81fa1bd444be15be0e817acc9e6fe94ab4b86bddeec83aa7703ed218";
 const hex = (data) => Array.from(data, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -53,6 +65,7 @@ export function selectRapuFirstStage(rawIdentity, candidates) {
     referenceSha256: RAPU_FIRST_STAGE_SHA256,
     staticConstraintsSatisfied: true, identityReport: report, prepared,
     plan: planRapuFirstStage(prepared.body),
+    standardLoaderCandidates: describeRapuLoaderCandidates(asicSelectionId),
     offlineOnly: true, hardwareVerified: false, romResponseVerified: false,
     loaderSelectionVerified: false, firmwareCompatibilityVerified: false,
     secureBootAcceptanceVerified: false, uploadAuthorized: false, flashVerified: false,

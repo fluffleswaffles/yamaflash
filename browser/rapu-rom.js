@@ -1,5 +1,6 @@
 import { UsbTransportError } from "./webusb.js";
 import { parseRapuRomIdentity } from "./rapu-identity.js";
+import { describeRapuLoaderCandidates } from "./rapu-selection.js";
 
 const setup = (request) => Object.freeze({
   requestType: "vendor", recipient: "device", request, value: 0, index: 0,
@@ -41,6 +42,7 @@ export class RapuRomSession {
           usbRequestsSent: 2, stateChangingOperations: true,
           romResponseVerified: false, identityParsed: identityReport !== null,
           identityReport, identityParseError,
+          standardLoaderCandidates: identityReport?.identityComplete ? describeRapuLoaderCandidates(identityReport.identity.asicSelectionId) : null,
           loaderSelectionVerified: false, firmwareCompatibilityVerified: false,
           flashVerified: false, safeResyncVerified: false,
         };

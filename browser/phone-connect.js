@@ -57,7 +57,7 @@ export async function connectPhone({
   }
 }
 
-export function initPhoneUi() {
+export function initPhoneUi(onSessionChange) {
   const connect = document.querySelector("#phone-connect");
   const status = document.querySelector("#phone-status");
   const output = document.querySelector("#phone-result");
@@ -67,7 +67,7 @@ export function initPhoneUi() {
   const model = document.querySelector("#phone-model");
   const normalInstructions = document.querySelector("#normal-instructions");
   const deadInstructions = document.querySelector("#dead-instructions");
-  let connecting = false, choosingRom = false, manualBusy = false, pendingRom;
+  let connecting = false, choosingRom = false, manualBusy = false, pendingRom, hasReport = false;
 
   function refresh(busy = manualBusy) {
     manualBusy = busy;
@@ -78,6 +78,7 @@ export function initPhoneUi() {
     manualToggle.disabled = active || manualBusy;
     deadMode.disabled = active || manualBusy;
     model.disabled = active || manualBusy;
+    onSessionChange(active || hasReport);
   }
 
   function refreshInstructions() {
@@ -107,6 +108,7 @@ export function initPhoneUi() {
       return;
     }
     connecting = true;
+    hasReport = false;
     refresh();
     output.textContent = "";
     status.textContent = deadMode.checked ? "select the phone in the browser within 3 seconds of inserting the battery" : "select the connected phone in the browser";
@@ -122,6 +124,7 @@ export function initPhoneUi() {
         }),
       });
       output.textContent = JSON.stringify(report, null, 2);
+      hasReport = true;
       status.textContent = report.identityParsed ? "phone detected" : "could not read phone information";
     } catch (error) {
       if (error.name === "NotFoundError") status.textContent = "connection cancelled";

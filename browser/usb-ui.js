@@ -11,6 +11,22 @@ let device, routes = [], transport, romSession;
 let reading = false, writing = false, opening = false, closing = false, identifying = false;
 
 let phoneUi;
+let phoneSession = false, guardingUnload = false;
+
+function warnBeforeUnload(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function refreshUnloadGuard() {
+  const state = transport?.snapshot.state;
+  const needed = phoneSession || opening || closing || state === "open" ||
+    (state === "quarantined" && device?.opened === true);
+  if (needed === guardingUnload) return;
+  guardingUnload = needed;
+  if (needed) window.addEventListener("beforeunload", warnBeforeUnload);
+  else window.removeEventListener("beforeunload", warnBeforeUnload);
+}
 
 function refresh() {
   const state = transport?.snapshot.state;
@@ -145,5 +161,8 @@ if (!globalThis.navigator?.usb) {
   status.textContent = "WebUSB unavailable. Use Chromium on HTTPS or localhost.";
 }
 
-phoneUi = initPhoneUi();
+phoneUi = initPhoneUi((active) => {
+  phoneSession = active;
+  refreshUnloadGuard();
+});
 refresh();

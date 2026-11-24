@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  RAPU_ASIC_SELECTION_IDS, RAPU_FIRST_STAGE_SHA256, selectRapuFirstStage,
+  describeRapuLoaderCandidates, RAPU_ASIC_SELECTION_IDS, RAPU_FIRST_STAGE_SHA256, selectRapuFirstStage,
 } from "../rapu-selection.js";
 
 const decode = (text) => new Uint8Array(Buffer.from(text, "hex"));
@@ -24,6 +24,16 @@ test("RAPU table uses exact eight-byte entries, unique and immutable", () => {
   assert.equal(RAPU_ASIC_SELECTION_IDS.length, 25);
   assert.ok(RAPU_ASIC_SELECTION_IDS.includes("6003192102031104"));
   for (const asic of ["0203192102004000", "0003192101001203", "ffffffffffffffff", "0000000000000000"]) { assert.throws(() => selectRapuFirstStage(identity({ asic }), []), { code: "UNSUPPORTED_ASIC" }); }
+});
+
+test("standard candidates distinguish RAPU families without selecting a loader", () => {
+  const e6 = describeRapuLoaderCandidates("600c192102031104");
+  assert.equal(e6.secondbootFile, "RAPUv11_2nd.fg");
+  assert.equal(e6.algorithmFile, "RAPUv11_XSR17_alg.fg");
+  assert.equal(e6.loaderSelectionVerified, false);
+  assert.equal(e6.uploadAuthorized, false);
+  assert.equal(describeRapuLoaderCandidates("000c192103002107").algorithmFile, "RAPUv21_XSR17_alg.fg");
+  assert.equal(describeRapuLoaderCandidates("0203192102004000"), null);
 });
 
 test("identity selection rejects incomplete, zero-root, ambiguous and unknown profiles", () => {

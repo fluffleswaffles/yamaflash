@@ -22,6 +22,12 @@ controller: this can take the laptop keyboard down too.
 Normal E6 USB mode is not ROM mode. The ROM handshake requires `0421:0106`;
 choosing an EP0 route does not switch the phone into ROM mode.
 
+In **Firmware package (VPL)**, select a local `.vpl` and its package files.
+Yamaflash checks the required images and listed DCP against the VPL CRCs
+without using USB. You can enter the expected RM designator to reject a
+different model's package. A matching CRC does not verify the firmware
+signature, compatibility with a connected phone, or the order of writes.
+
 ## CLI (Python 3.10+)
 
 ```sh

@@ -71,3 +71,18 @@ test("report flags are not capabilities", () => {
   records.firstStageStartedVerified = true;
   assert.throws(() => requireRapuFirstStageStartup(records), { code: "STARTUP_UNVERIFIED" });
 });
+
+test("media-1 alive marker records exact, padded and earlier replies without arming a stage", () => {
+  const records = transcript([0]);
+  records[2].data = Uint8Array.of(0xc3, 0, 0xff);
+  const exact = inspectRapuFirstStageResponses(records);
+  assert.deepEqual(exact.secondary59Marker, {
+    expectedHex: "c300ff", match: "exact", earlierMarkerSeen: false, commandCorrelated: false,
+  });
+  records[0].data = Uint8Array.of(0xc3, 0, 0xff, 0);
+  records[2].data = records[0].data;
+  const padded = inspectRapuFirstStageResponses(records);
+  assert.equal(padded.secondary59Marker.match, "prefix-only");
+  assert.equal(padded.secondary59Marker.earlierMarkerSeen, true);
+  assert.throws(() => requireRapuFirstStageStartup(records), { code: "STARTUP_UNVERIFIED" });
+});

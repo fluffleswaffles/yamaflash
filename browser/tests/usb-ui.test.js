@@ -29,11 +29,19 @@ test("manual controls stay hidden until checked and cannot race phone detection"
       disabled: false, hidden: selector === "#manual-controls", checked: false,
       textContent: "", value: selector === "#phone-model" ? "e6" : "", handlers: {},
       addEventListener(name, callback) { this.handlers[name] = callback; },
+      replaceChildren() {},
     });
     return elements.get(selector);
   };
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const previousDocument = globalThis.document;
+  const previousWindow = globalThis.window;
+  const page = new EventTarget();
+  const warnsBeforeUnload = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    Object.defineProperty(event, "returnValue", { writable: true });
+    return !page.dispatchEvent(event);
+  };
   let approve, filters;
   const usb = new EventTarget();
   usb.requestDevice = (options) => {
@@ -41,12 +49,14 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     return new Promise((resolve, reject) => { approve = { resolve, reject }; });
   };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { usb } });
-  globalThis.document = { querySelector: element };
+  globalThis.document = { querySelector: element, createElement: () => ({}) };
+  globalThis.window = page;
   try {
     await import("../usb-ui.js");
     const manual = element("#manual-controls"), toggle = element("#manual-mode");
     const connect = element("#phone-connect");
     const deadMode = element("#dead-mode");
+    assert.equal(warnsBeforeUnload(), false);
     assert.equal(element("#normal-instructions").hidden, false);
     assert.equal(element("#dead-instructions").hidden, true);
     assert.equal(manual.hidden, true);
@@ -57,6 +67,7 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     toggle.handlers.change();
     assert.equal(manual.hidden, true);
     const attempt = connect.handlers.click();
+    assert.equal(warnsBeforeUnload(), true);
     assert.equal(manual.disabled, true);
     assert.equal(toggle.disabled, true);
     assert.equal(connect.disabled, true);
@@ -64,6 +75,7 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     assert.equal(filters[0].productId, 0x032f);
     approve.reject(new DOMException("No device selected.", "NotFoundError"));
     await attempt;
+    assert.equal(warnsBeforeUnload(), false);
     assert.equal(element("#phone-status").textContent, "connection cancelled");
     assert.equal(manual.disabled, false);
     assert.equal(toggle.disabled, false);
@@ -98,6 +110,16 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     });
     const normal = device(0x032f, symbianUsb().configuration);
     const rom = device(0x0106, config([]));
+    const manualChoice = element("#usb-choose").handlers.click();
+    approve.resolve(rom);
+    await manualChoice;
+    assert.equal(warnsBeforeUnload(), false);
+    const manualOpen = element("#usb-open").handlers.click();
+    assert.equal(warnsBeforeUnload(), true);
+    await manualOpen;
+    assert.equal(warnsBeforeUnload(), true);
+    await element("#usb-close").handlers.click();
+    assert.equal(warnsBeforeUnload(), false);
     normal.close = async () => {
       throw new DOMException("The device was disconnected.", "NetworkError");
     };
@@ -125,6 +147,7 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     assert.equal(connect.disabled, false);
     assert.equal(deadMode.disabled, true);
     assert.match(element("#phone-status").textContent, /click connect phone again to restart/);
+    assert.equal(warnsBeforeUnload(), true);
     const permission = connect.handlers.click();
     assert.equal(filters[0].productId, 0x0106);
     await new Promise(setImmediate);
@@ -135,7 +158,9 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     await normalAttempt;
     assert.equal(reboots, 1);
     assert.equal(element("#phone-status").textContent, "phone detected");
+    assert.equal(warnsBeforeUnload(), true);
     assert.equal(JSON.parse(element("#phone-result").textContent).identityParsed, true);
+    assert.equal(JSON.parse(element("#phone-result").textContent).standardLoaderCandidates.algorithmFile, "RAPUv11_XSR17_alg.fg");
     assert.match(JSON.parse(element("#phone-result").textContent).rebootReport.cleanupError, /WebUSB close failed: The device was disconnected\./);
     assert.equal(deadMode.disabled, false);
   } finally {
@@ -143,5 +168,7 @@ test("manual controls stay hidden until checked and cannot race phone detection"
     else delete globalThis.navigator;
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 });

@@ -39,6 +39,19 @@ Then click Connect phone again and select the restarted phone</p>
   <summary>Details</summary>
   <pre id="result"></pre>
 </details>
+<h3>Firmware package (VPL)</h3>
+<p>Check images and the listed DCP against a local Nokia variant packing list.
+  This does not determine flash order or enable USB support for a model.</p>
+<p><label>Variant packing list <input id="variant-manifest" type="file" accept=".vpl,.xml"></label></p>
+<p><label>Local package files <input id="variant-files" type="file" multiple></label></p>
+<p><label>Expected RM (optional) <input id="variant-model" placeholder="RM-609" autocomplete="off"></label></p>
+<button id="variant-check">Check package</button>
+<button id="variant-cancel" disabled>Cancel package check</button>
+<p id="variant-status" role="status" aria-live="polite">choose a VPL and its package files</p>
+<details>
+  <summary>Package details</summary>
+  <pre id="variant-result"></pre>
+</details>
 <p><label><input id="manual-mode" type="checkbox"> Manual mode</label></p>
 <fieldset id="manual-controls" hidden>
 <legend>Manual USB diagnostics</legend>
@@ -65,5 +78,6 @@ Then click Connect phone again and select the restarted phone</p>
 </fieldset>
 <script type="importmap">{"imports":{"@noble/hashes/sha2.js":"../node_modules/@noble/hashes/sha2.js"}}</script>
 <script type="module" src="./main.js"></script>
+<script type="module" src="./variant-ui.js"></script>
 <script type="module" src="./usb-ui.js"></script>
 </html>
