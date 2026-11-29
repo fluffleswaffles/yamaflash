@@ -1,3 +1,5 @@
+# HUGE THANKS TO [privettoli](https://github.com/privettoli) FOR MAKING THIS PROJECT POSSIBLE!!!
+
 # Yamaflash
 
 This is a test app for flashing BB5-based phones via a web page. Mostly decompilating BEST and Phoenix. Nothing interesting here yet.
