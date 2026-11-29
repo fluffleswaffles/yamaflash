@@ -20,6 +20,9 @@ test("page has the e6 selector and keeps manual diagnostics hidden", async () =>
     assert.ok(html.includes(`id="${id}"`), `missing ${id}`);
   }
   assert.doesNotMatch(html, /id="watch-(?:config|interface|alt|arm|pick|authorize)"/);
+  assert.match(html, /id="direct-files" type="file" webkitdirectory/);
+  assert.match(html, /id="direct-confirm" type="checkbox"/);
+  assert.doesNotMatch(html, /id="helper-/i);
 });
 
 test("manual controls stay hidden until checked and cannot race phone detection", async () => {

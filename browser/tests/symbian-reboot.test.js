@@ -299,6 +299,20 @@ test("disconnect before native reboot write settles retains uncertain delivery a
   assert.equal(writes.length, 2);
 });
 
+test("native IO failure after the reboot write is accepted when the phone disconnects", async () => {
+  const { usb, device, writes, disconnect } = fixture();
+  device.transferOut = async (_endpoint, data) => {
+    writes.push(data.slice());
+    if (data[9] === 0) return { status: "ok", bytesWritten: 12 };
+    queueMicrotask(() => disconnect());
+    throw new DOMException("device disconnected during transfer", "NetworkError");
+  };
+  const report = await rebootFromSymbian(device, route, { usb });
+  assert.equal(report.rebootTransferConfirmed, false);
+  assert.equal(report.deviceDisconnected, true);
+  assert.equal(writes.length, 2);
+});
+
 test("timeout waiting for disconnect does not cause a second reboot write", async () => {
   const { usb, device, writes } = fixture();
   device.transferOut = async (_endpoint, data) => {

@@ -5,6 +5,14 @@
   "type": "module",
   "exports": {
     "./firmware": "./browser/firmware.js",
+    "./isi": "./browser/isi.js",
+    "./adl": "./browser/adl.js",
+    "./backup": "./browser/backup.js",
+    "./flash-plan": "./browser/flash-plan.js",
+    "./media": "./browser/media.js",
+    "./boot-loader": "./browser/boot-loader.js",
+    "./flash-engine": "./browser/flash-engine.js",
+    "./fwcooker": "./browser/fwcooker.js",
     "./webusb": "./browser/webusb.js",
     "./symbian-reboot": "./browser/symbian-reboot.js",
     "./rapu-rom": "./browser/rapu-rom.js",
@@ -21,7 +29,8 @@
     "./fur-data": "./browser/fur-data.js",
     "./flash-record": "./browser/flash-record.js",
     "./flash-metadata": "./browser/flash-metadata.js",
-    "./fpsx-plan": "./browser/fpsx-plan.js"
+    "./fpsx-plan": "./browser/fpsx-plan.js",
+    "./cfwmod": "./browser/cfwmod.js"
   },
   "scripts": {
     "start": "python3 -m http.server 8080 --bind 127.0.0.1 --directory .",

@@ -1,5 +1,6 @@
 import { FurError } from "./fur.js";
 import { serializeFurData } from "./flash-record.js";
+import { flashMessage, mediaFrame } from "./media.js";
 
 const fail = (message) => { throw new FurError(message); };
 const byte = (value) => Number.isInteger(value) && value >= 0 && value <= 255;
@@ -58,12 +59,32 @@ export function serializeFlashCommand(messageId, blocks = []) {
   return message;
 }
 
+const MCU_ERASE_HEAD = "021223000300000400000007ffff000c0000008bffff00dc0000";
+const MCU_ERASE_END_HEX = "116fffff";
+const MCU_ERASE_CANONICAL = [0x0b, 0xc7, 0xff, 0xff];
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+const bytesHex = (bytes) => Array.from(bytes, (byte) => HEX[byte]).join("");
+
+export function canonicalEraseValue(value) {
+  if (!(value instanceof Uint8Array) || value.length !== 87) return value;
+  if (bytesHex(value.subarray(0, 26)) !== MCU_ERASE_HEAD) return value;
+  if (bytesHex(value.subarray(26, 30)) !== MCU_ERASE_END_HEX) return value;
+  const copy = value.slice();
+  copy.set(MCU_ERASE_CANONICAL, 26);
+  for (const at of [73, 77]) {
+    const low = copy[at];
+    if (copy[at + 1] === 0 && low !== 0) { copy[at] = 0; copy[at + 1] = low; }
+  }
+  return copy;
+}
+
 export function serializeMetadataCommand(metadata, tag) {
   if (tag !== 0xc8 && tag !== 0xee) fail("only C8 erase and EE partition metadata are supported");
   const rows = selected(metadata, tag);
   if (!rows.length) return null;
   if (rows.length !== 1) fail("ambiguous duplicate command metadata");
-  const blocks = nested(valueBytes(rows[0], 1 + 255 * 257));
+  const raw = valueBytes(rows[0], 1 + 255 * 257);
+  const blocks = nested(tag === 0xc8 ? canonicalEraseValue(raw) : raw);
   if (!blocks.length) return null;
   return serializeFlashCommand(tag === 0xc8 ? 0x50 : 0x64, blocks);
 }
@@ -99,4 +120,32 @@ export function prepareFurMetadataCommand(metadata, {
     firmware_compatibility_verified: false, signature_verified: false,
     transaction_verified: false, flash_verified: false, replay_safe: false,
   };
+}
+
+export function certificateNames(metadata, { maxNames = 64 } = {}) {
+  if (!Array.isArray(metadata)) throw new TypeError("metadata must be an array");
+  const rows = selected(metadata, 0xed);
+  if (!rows.length) return [];
+  if (rows.length !== 1) fail("ambiguous duplicate certificate name metadata");
+  const value = valueBytes(rows[0], 1 + 13 * maxNames);
+  const names = [];
+  for (let at = 1; at + 13 <= value.length; at += 13) {
+    const slot = value.subarray(at, at + 13);
+    const end = slot.indexOf(0);
+    const text = String.fromCharCode(...slot.subarray(0, end === -1 ? 13 : end));
+    if (/^[\x20-\x7e]{1,13}$/.test(text)) names.push(text);
+  }
+  return names;
+}
+
+export function certificateNameTable(names) {
+  if (!Array.isArray(names) || !names.length) return null;
+  if (names.length > 0xff) fail("certificate name table overflow");
+  const blocks = names.map((name) => {
+    if (typeof name !== "string" || !name.length || name.length > 13) fail("certificate name must be 1..13 bytes");
+    const data = new Uint8Array(13);
+    data.set(new TextEncoder().encode(name));
+    return { kind: 0x2b, data };
+  });
+  return mediaFrame(flashMessage(0x61, blocks));
 }

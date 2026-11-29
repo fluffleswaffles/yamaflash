@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { directFlash, watchRestart, programSelections, runMediaFlash } from "../flash-engine.js";
+import { inspectFirmware } from "../firmware.js";
+
+const hex = (value) => Buffer.from(value).toString("hex");
+const be32 = (value) => Uint8Array.of(value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff);
+const checksum = (bytes) => (255 - bytes.reduce((sum, byte) => sum + byte, 0)) & 0xff;
+
+function programmingRecord(payload, address, { asic = 0, memoryType = 3 } = {}) {
+  const size = 14, header = new Uint8Array(size);
+  header[0] = asic; header[1] = memoryType; header[2] = 0; header[5] = 1;
+  header.set(be32(payload.length), 6);
+  header.set(be32(address), 10);
+  let xor = 0;
+  for (let at = 0; at < payload.length; at += 2) xor ^= (payload[at] << 8) | payload[at + 1];
+  header[3] = xor >> 8; header[4] = xor & 0xff;
+  const record = new Uint8Array(5 + size + payload.length);
+  record.set([0x54, 1, 0x17, size], 0);
+  record.set(header, 4);
+  record[4 + size] = checksum(record.subarray(1, 4 + size));
+  record.set(payload, 5 + size);
+  return record;
+}
+
+function fpsx({ metadata, records }) {
+  const metaLength = metadata.reduce((total, row) => total + 2 + row.value.length, 0);
+  const head = new Uint8Array(9 + metaLength);
+  head[0] = 0xb2;
+  new DataView(head.buffer).setUint32(1, 4 + metaLength, false);
+  new DataView(head.buffer).setUint32(5, metadata.length, false);
+  let at = 9;
+  for (const row of metadata) {
+    head[at++] = row.tag;
+    head[at++] = row.value.length;
+    head.set(row.value, at); at += row.value.length;
+  }
+  return new Blob([head, ...records]);
+}
+
+async function sourceFor(records, name = "core.fpsx") {
+  // A real, parsed FPSX container: metadata plus whole programming records.
+  const blob = fpsx({ metadata: [{ tag: 0xc8, value: Uint8Array.of(0x01, 0x12, 0x01, 0x00) }], records });
+  return { name, blob, firmware: await inspectFirmware(new File([blob], name)) };
+}
+
+function planFor(source) {
+  return {
+    kind: "flash-plan",
+    images: [source],
+    slots: [{ slot: "MCU", images: [{ name: source.name, size: source.firmware.file_size }] }],
+  };
+}
+
+function recorder(status = { length: 11, subblocks: 0, error: null }) {
+  return {
+    media: [], framed: [], statuses: 0,
+    async sendMedia(frame) { this.media.push(frame.slice()); return { status: 0, rawHex: "80f08f00" }; },
+    async exchangeFramed(frame) { this.framed.push(frame.slice()); return new Uint8Array(11); },
+    async readStatus() { this.statuses++; return status; },
+  };
+}
+
+test("one 0x54 message per FPSX record, never a re-cut record", async () => {
+  const first = programmingRecord(Uint8Array.from({ length: 1024 }, (_, index) => index & 0xff), 0);
+  const second = programmingRecord(Uint8Array.from({ length: 85504 }, (_, index) => (index * 7) & 0xff), 1328128);
+  const source = await sourceFor([first, second]);
+  const records = source.firmware.flash_records;
+  assert.equal(records.length, 2);
+  assert.equal(records[1].size, 85504);
+
+  const session = recorder();
+  const result = await runMediaFlash(planFor(source), session, { skipUda: false });
+
+  assert.equal(session.statuses, 1);
+  assert.equal(session.framed.length, 2);
+  assert.match(hex(session.framed[0].subarray(8)), /^6700ff$/);
+  assert.match(hex(session.framed[1].subarray(8)), /^6001290100d4$/);
+  assert.equal(session.media.length, 4);
+  assert.match(hex(session.media[0].subarray(8)), /^5001120100../);
+
+  for (const [index, record] of records.entries()) {
+    const frame = session.media[index + 1];
+    const message = frame.subarray(8);
+    const padding = (4 - ((5 + record.header_size) % 4)) % 4;
+    assert.equal(message.length, 5 + record.header_size + padding + record.size);
+    assert.equal(frame.length, 8 + message.length);
+    assert.equal(new DataView(frame.buffer, frame.byteOffset).getUint32(0, false), frame.length);
+    assert.equal(frame[7], checksum(frame.subarray(0, 7)));
+    assert.equal(message[0], 0x54);
+    assert.equal(message[1], 1);
+    assert.equal(message[2], 0x17);
+    const header = message.subarray(4, 4 + record.header_size);
+    assert.equal(new DataView(header.buffer, header.byteOffset).getUint32(6, false), record.size);
+    assert.equal(new DataView(header.buffer, header.byteOffset).getUint32(10, false), record.address);
+    assert.equal(new DataView(header.buffer, header.byteOffset).getUint16(3, false), record.payload_xor16);
+  }
+  assert.equal(result.written.length, 2);
+  assert.deepEqual(result.written.map((row) => row.address), [0, 1328128]);
+  assert.match(hex(session.media.at(-1)), /^0000000e01f000005301330102c8$/);
+});
+
+test("a programming error reported by STATUS stops the flash before the restart", async () => {
+  const source = await sourceFor([programmingRecord(Uint8Array.from({ length: 64 }, () => 0xaa), 1024)]);
+  const session = recorder({
+    length: 28, subblocks: 1,
+    error: { type: 5, hex: "000508" + "00".repeat(12) },
+  });
+  await assert.rejects(runMediaFlash(planFor(source), session, {}), { code: "PROGRAM_ERROR" });
+  assert.equal(session.media.some((frame) => hex(frame).startsWith("0000000e01f0")), false);
+});
+
+test("the erase-less image guard still refuses a package without C8 metadata", async () => {
+  const record = programmingRecord(Uint8Array.from({ length: 32 }, () => 1), 512);
+  const blob = fpsx({ metadata: [], records: [record] });
+  const source = { name: "core.fpsx", blob, firmware: await inspectFirmware(new File([blob], "core.fpsx")) };
+  await assert.rejects(runMediaFlash(planFor(source), recorder(), {}), { code: "ERASE_METADATA" });
+});
+
+test("program selections keep every 0x54 record and only the phone's certificate variant", () => {
+  const image = {
+    blob: new Blob(["x"]),
+    firmware: {
+      flash_records: [
+        { marker: 0x54, offset: 10, data_offset: 30, size: 12 },
+        { marker: 0x5d, offset: 50, data_offset: 60, size: 4, identifier_hex: "700370bcf8afbab25dd62dbd0000000000000000" },
+        { marker: 0x5d, offset: 90, data_offset: 100, size: 4, identifier_hex: "916f75217f32081248b15c38dfc8e81b00000000" },
+        { marker: 0x56, offset: 130, data_offset: 140, size: 4 },
+      ],
+    },
+  };
+  const selections = programSelections(image, { root: "916f75217f32081248b15c38dfc8e81b" });
+  assert.equal(selections.length, 2);
+  assert.equal(selections[0].offset, 10);
+  assert.equal(selections[0].length, 32);
+  assert.equal(selections[1].offset, 90);
+  assert.equal(selections[1].length, 14);
+  assert.throws(() => programSelections(image), { code: "CERT_ROOT" });
+});
+
+test("a 0x5d certificate record is sent as msgId 0x5d with its own header", async () => {
+  const payload = Uint8Array.from({ length: 64 }, (_, index) => (index * 3) & 0xff);
+  const size = 45, header = new Uint8Array(size);
+  const rootBytes = Uint8Array.from(Buffer.from("916f75217f32081248b15c38dfc8e81b", "hex"));
+  header.set(rootBytes, 0);
+  header.set(be32(payload.length), 37);
+  header.set(be32(0x140800), 41);
+  let xor = 0;
+  for (let at = 0; at < payload.length; at += 2) xor ^= (payload[at] << 8) | payload[at + 1];
+  header[35] = xor >> 8; header[36] = xor & 0xff;
+  const record = new Uint8Array(5 + size + payload.length);
+  record.set([0x5d, 1, 0x27, size], 0);
+  record.set(header, 4);
+  record[4 + size] = checksum(record.subarray(1, 4 + size));
+  record.set(payload, 5 + size);
+
+  const source = await sourceFor([record]);
+  const session = recorder();
+  await runMediaFlash(planFor(source), session, { root: "916f75217f32081248b15c38dfc8e81b" });
+  const frame = session.media[1];
+  assert.equal(frame[8], 0x5d);
+  assert.equal(frame[9], 1);
+  assert.equal(frame[10], 0x27);
+  const sent = frame.subarray(12, 12 + size);
+  assert.equal(hex(sent), hex(header));
+});
+
+test("the restart watcher reports a booted phone from USB events, not getDevices", async () => {
+  const usb = new EventTarget();
+  const old = { vendorId: 0x0421, productId: 0x0106 };
+  const watcher = watchRestart(usb, { oldDevice: old });
+  const waiting = watcher.wait({ timeoutMs: 5000, settleMs: 50 });
+  const gone = Object.assign(new Event("disconnect"), { device: old });
+  usb.dispatchEvent(gone);
+  const back = Object.assign(new Event("connect"), { device: { vendorId: 0x0421, productId: 0x032f } });
+  usb.dispatchEvent(back);
+  const result = await waiting;
+  watcher.stop();
+  assert.equal(result.disconnected, true);
+  assert.deepEqual(result.productIds, [0x032f]);
+  assert.equal(result.booted, true);
+});
+
+test("a phone that leaves flash mode and does not re-enumerate is not called dead", async () => {
+  const usb = new EventTarget();
+  const old = { vendorId: 0x0421, productId: 0x0106 };
+  const watcher = watchRestart(usb, { oldDevice: old });
+  const waiting = watcher.wait({ timeoutMs: 5000, settleMs: 50 });
+  usb.dispatchEvent(Object.assign(new Event("disconnect"), { device: old }));
+  const result = await waiting;
+  watcher.stop();
+  assert.equal(result.disconnected, true);
+  assert.equal(result.booted, false);
+  assert.deepEqual(result.productIds, []);
+});
+
+test("a plan that maps two images to one slot is refused before any USB work", async () => {
+  const plan = {
+    kind: "flash-plan", images: [], slots: [], missing: [],
+    warnings: ["multiple images map to MCU: a.fpsx, b.fpsx"],
+  };
+  await assert.rejects(directFlash({
+    device: { vendorId: 0x0421, productId: 0x0106 }, plan, template: {}, loaders: {},
+  }), { code: "PLAN" });
+});
+
+test("core-only recovery accepts a package with only the MCU image", async () => {
+  const image = { name: "core.fpsx", blob: new Blob(["x"]), firmware: { metadata: [], flash_records: [] } };
+  const plan = {
+    kind: "flash-plan", images: [image], warnings: [],
+    slots: [{ slot: "MCU", images: [image] }],
+  };
+  await assert.rejects(directFlash({
+    device: { vendorId: 0x0421, productId: 0x0106 }, plan, template: {}, loaders: {}, coreOnly: true,
+  }), (error) => error.code !== "PLAN");
+});
+
+test("without core-only the same partial package is refused before USB", async () => {
+  const plan = {
+    kind: "flash-plan", images: [], warnings: [],
+    slots: [{ slot: "MCU", images: [] }],
+  };
+  await assert.rejects(directFlash({
+    device: { vendorId: 0x0421, productId: 0x0106 }, plan, template: {}, loaders: {},
+  }), { code: "PLAN" });
+});
+
+test("polling getDevices also finds a re-enumerated phone the events missed", async () => {
+  const usb = new EventTarget();
+  const stale = { vendorId: 0x0421, productId: 0x0106 };
+  usb.getDevices = async () => [stale, { vendorId: 0x0421, productId: 0x032f }];
+  const watcher = watchRestart(usb, { oldDevice: stale });
+  const result = await watcher.wait({ timeoutMs: 1000 });
+  watcher.stop();
+  assert.deepEqual(result.productIds, [0x032f]);
+  assert.equal(result.booted, true);
+});
+
+test("the certificate name table from tag 0xed is sent before the flash data", async () => {
+  const padded = (text) => { const data = new Uint8Array(13); data.set(new TextEncoder().encode(text)); return data; };
+  const names = ["NPC", "CCC", "HWC", "R&D", "PARTNERC"];
+  const value = new Uint8Array(1 + 13 * names.length);
+  value[0] = 1;
+  names.forEach((name, index) => value.set(padded(name), 1 + index * 13));
+  const record = programmingRecord(Uint8Array.from({ length: 32 }, (_, index) => index & 0xff), 512);
+  const blob = fpsx({ metadata: [
+    { tag: 0xc8, value: Uint8Array.of(0x01, 0x12, 0x01, 0x00) },
+    { tag: 0xed, value },
+  ], records: [record] });
+  const source = { name: "core.fpsx", blob, firmware: await inspectFirmware(new File([blob], "core.fpsx")) };
+  const session = recorder();
+  await runMediaFlash(planFor(source), session, {});
+  const table = hex(session.media[0]);
+  assert.match(table, /^0000005601100098/);
+  assert.match(table, /61052b0d4e5043/);
+  assert.match(table, /2b0d504152544e455243/);
+  assert.equal(session.media[1][8], 0x50);
+});

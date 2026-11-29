@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yamaflash Firmware Cooker</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { max-width: 64rem; margin: 3rem auto; padding: 0 1rem; font: 1rem system-ui; }
+    button, input, select { font: inherit; margin: .5rem 0; }
+    #cooker-paths { display: block; width: 100%; }
+  </style>
+  <p><a href="./">Yamaflash</a></p>
+  <h1>Firmware cooker</h1>
+  <p>Inspect a local FPSX, edit a ROFS/ROFX image or repack an already rebuilt image</p>
+  <p><label>Firmware file <input id="cooker-file" type="file"></label>
+    <button id="cooker-inspect" disabled>Inspect firmware</button></p>
+  <p><label>Image group <select id="cooker-group" disabled></select></label>
+    <button id="cooker-extract" disabled>Extract image</button></p>
+  <p id="cooker-group-info"></p>
+  <fieldset id="cooker-editor" disabled>
+  <legend>ROFS / ROFX files</legend>
+  <button id="cooker-open-tree" disabled>Open file tree</button>
+  <p><label>Filter paths <input id="cooker-filter" type="search" autocomplete="off"></label></p>
+  <p><label>Image paths <select id="cooker-paths" size="8"></select></label></p>
+  <button id="cooker-delete" disabled>Remove selected path</button>
+  <p><label>Path in image <input id="cooker-path" placeholder="/data/example.txt" autocomplete="off"></label>
+    <label>Local file <input id="cooker-local" type="file"></label>
+    <button id="cooker-put" disabled>Add or replace file</button></p>
+  <button id="cooker-build-image" disabled>Build edited image</button>
+  <button id="cooker-build-firmware" disabled>Build edited firmware</button>
+  </fieldset>
+  <p><label>Replacement image <input id="cooker-image" type="file" disabled></label>
+    <button id="cooker-repack" disabled>Repack firmware</button></p>
+  <p>Repacking keeps block addresses and sizes</p>
+  <button id="cooker-cancel" disabled>Cancel</button>
+  <p id="cooker-status" role="status" aria-live="polite">choose a firmware file</p>
+  <p><a id="cooker-download" hidden>Download</a></p>
+  <script type="importmap">{"imports":{"@noble/hashes/sha2.js":"../node_modules/@noble/hashes/sha2.js"}}</script>
+  <script type="module" src="./cooker-ui.js"></script>
+</html>

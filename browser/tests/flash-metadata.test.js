@@ -115,3 +115,22 @@ test("FUR wrapping is explicit, bounded and independent from message", () => {
   assert.throws(() => prepareFurMetadataCommand([row(0xc8, "013100")], { tag: 0xc8 }), /routing/);
   assert.throws(() => prepareFurMetadataCommand([], { tag: 0xc8, targetAsic: 0 }), /only to C4/);
 });
+
+test("the MCU erase frame is canonicalised to the vendor frame from the working run", () => {
+  const value = "021223000300000400000007ffff000c0000008bffff00dc0000116fffff2e1000003e5fffff192f00030000000003000000000000000a0000000000000002000000640018000000000200000001000000000000000000";
+  const command = prepareFurMetadataCommand(
+    [{ tag: 0xc8, size: value.length / 2, value_hex: value }],
+    { tag: 0xc8, routeLow: 0, routeHigh: 1 },
+  );
+  assert.equal(hex(command.frame),
+    "000000610110008d50021223000300000400000007ffff000c0000008bffff00dc00000bc7ffff2e1000003e5fffff192f00030000000003000000000000000a0000000000000002000000640018000000000002000000010000000000000000c9");
+});
+
+test("an erase value with any other geometry is left untouched", () => {
+  const value = "01120b0003000cc80000107bffff";
+  const command = prepareFurMetadataCommand(
+    [{ tag: 0xc8, size: value.length / 2, value_hex: value }],
+    { tag: 0xc8, routeLow: 0, routeHigh: 1 },
+  );
+  assert.match(hex(command.frame), /^00000018011000d65001120b0003000cc80000107bffff81$/);
+});

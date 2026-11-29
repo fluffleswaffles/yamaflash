@@ -152,7 +152,7 @@ export class WebUsbTransport {
     }, (cause) => {
       settled();
       if (!done) {
-        const error = cause instanceof UsbTransportError ? cause : new UsbTransportError("WebUSB operation failed", "IO", cause);
+        const error = cause instanceof UsbTransportError ? cause : new UsbTransportError(`WebUSB operation failed${cause?.message ? `: ${cause.message}` : ""}`, "IO", cause);
         finish(error);
         if (error.code !== "CLAIM") this.#poison(error);
       }
@@ -251,7 +251,19 @@ export class WebUsbTransport {
     const limit = Math.min(65535, this.#maxTransfer);
     if (direction === "in") {
       integer(data, 0, limit, "control length");
-      return this.#operation("control", () => this.#device.controlTransferIn(packet, data), (result) => {
+      const retries = Number.isInteger(options?.retries) ? options.retries : 0;
+      const retryDelayMs = Number.isInteger(options?.retryDelayMs) ? options.retryDelayMs : 100;
+      if (retries < 0 || retries > 8 || retryDelayMs < 0 || retryDelayMs > 5000) throw new TypeError("invalid control retry policy");
+      const invoke = async () => {
+        for (let attempt = 0; ; attempt++) {
+          try { return await this.#device.controlTransferIn(packet, data); }
+          catch (error) {
+            if (attempt >= retries) throw error;
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          }
+        }
+      };
+      return this.#operation("control", invoke, (result) => {
         if (result?.status !== "ok" || !(result.data instanceof DataView) || result.data.byteLength > data) throw new UsbTransportError(`control IN failed (${result?.status})`, "TRANSFER");
         return new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength).slice();
       }, options);

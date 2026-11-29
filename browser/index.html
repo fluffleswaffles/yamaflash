@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Yamaflash</title>
@@ -7,77 +7,132 @@
 <style>
   body { max-width: 64rem; margin: 3rem auto; padding: 0 1rem; font: 1rem system-ui; }
   button, input { font: inherit; margin: .5rem 0; }
+  button { padding: .5rem 1rem; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eee; padding: 1rem; }
+  progress { width: 100%; height: 1.2rem; }
+  .danger { border: 1px solid #c33; padding: 1rem; background: #fff4f4; }
+  details { margin: 1rem 0; }
 </style>
 <h1>Yamaflash</h1>
-<p>Phone detection and firmware checking are available, flashing is not yet implemented</p>
-<h2>Phone</h2>
-<label>Device <select id="phone-model"><option value="e6">Nokia E6</option></select></label>
-<p><label><input id="dead-mode" type="checkbox"> Dead mode flashing</label></p>
-<p id="normal-instructions">Connect the phone to USB, click Connect phone and select it 
-Then click Connect phone again and select the restarted phone</p>
-<ol id="dead-instructions" hidden>
-  <li>Click Connect phone</li>
+<h2>Flash</h2>
+<ol>
+  <li>Connect the phone in normal mode. Keep it unlocked and the screen on</li>
+  <li>Select the firmware folder with the .fpsx images</li>
+  <li>Click the button and keep the cable connected until the phone restarts</li>
+</ol>
+<p><label>Firmware folder <input id="direct-files" type="file" webkitdirectory multiple></label></p>
+<p><label><input id="direct-dead-mode" type="checkbox"> Dead mode flashing (skips PM/PP backup)</label></p>
+<p><label><input id="direct-core-only" type="checkbox"> Core only (flash MCU only)</label></p>
+<p><label><input id="direct-include-uda" type="checkbox"> Wipe user data</label></p>
+<p><label><input id="cfw-enable" type="checkbox"> Add e6cfw to this firmware</label></p>
+<fieldset id="cfw-options" disabled>
+  <legend>e6cfw</legend>
+  <p>Only the ROFS2 changes. Your core, languages and keyboard layout stay as they are. Needs core 111.140.0058</p>
+  <p id="cfw-source">looking for a bundled module</p>
+  <p><label>Other module folder <input id="cfw-module" type="file" webkitdirectory multiple></label></p>
+  <p><label><input id="cfw-keep-splash" type="checkbox"> keep my boot animation</label></p>
+  <button id="cfw-check" disabled>Check</button>
+  <p id="cfw-status" role="status" aria-live="polite"></p>
+  <pre id="cfw-report"></pre>
+  <p><a id="cfw-download" hidden>Download</a></p>
+</fieldset>
+<ol id="direct-dead-steps" hidden>
   <li>Switch off the phone</li>
   <li>Disconnect USB</li>
   <li>Remove the battery</li>
   <li>Connect USB</li>
   <li>Insert the battery</li>
   <li>Select the phone in the browser and confirm within 3 seconds</li>
+  <li>No PM/PP/RPL backup is taken in this mode</li>
 </ol>
-<button id="phone-connect">Connect phone</button>
-<p id="phone-status" role="status" aria-live="polite">phone not connected</p>
+<p id="direct-loaders" role="status" aria-live="polite">checking RAPU loader files</p>
+<div class="danger">
+  <p><label><input id="direct-confirm" type="checkbox">I understand that flashing erases data and can make the phone unusable.</label></p>
+  <button id="direct-flash" disabled>Flash phone</button>
+  <button id="direct-continue" hidden>Continue</button>
+  <button id="direct-check" hidden>Check phone</button>
+  <button id="direct-cancel" disabled>Cancel</button>
+</div>
+<p id="direct-status" role="status" aria-live="polite">choose the firmware folder</p>
+<progress id="direct-progress" max="100" value="0" hidden></progress>
 <details>
-  <summary>Details</summary>
-  <pre id="phone-result"></pre>
+  <summary>Detailed log</summary>
+  <pre id="direct-log"></pre>
 </details>
-<h2>Firmware</h2>
-<label>Firmware file <input id="file" type="file"></label>
-<button id="cancel" disabled>Cancel</button>
-<p id="status" role="status" aria-live="polite">choose file</p>
+
+<h2>Backup</h2>
+<p>A backup is saved automatically before every flash. Keep the files!!</p>
+<p id="backup-status" role="status" aria-live="polite">no backup has been made yet</p>
+
 <details>
-  <summary>Details</summary>
-  <pre id="result"></pre>
-</details>
-<h3>Firmware package (VPL)</h3>
-<p>Check images and the listed DCP against a local Nokia variant packing list.
-  This does not determine flash order or enable USB support for a model.</p>
-<p><label>Variant packing list <input id="variant-manifest" type="file" accept=".vpl,.xml"></label></p>
-<p><label>Local package files <input id="variant-files" type="file" multiple></label></p>
-<p><label>Expected RM (optional) <input id="variant-model" placeholder="RM-609" autocomplete="off"></label></p>
-<button id="variant-check">Check package</button>
-<button id="variant-cancel" disabled>Cancel package check</button>
-<p id="variant-status" role="status" aria-live="polite">choose a VPL and its package files</p>
-<details>
-  <summary>Package details</summary>
+  <summary>Advanced: check a firmware package</summary>
+  <p>Check a local VPL and its file CRCs</p>
+  <p><label>Variant packing list <input id="variant-manifest" type="file" accept=".vpl,.xml"></label></p>
+  <p><label>Local package files <input id="variant-files" type="file" multiple></label></p>
+  <p><label>Expected RM (optional) <input id="variant-model" placeholder="RM-609" autocomplete="off"></label></p>
+  <button id="variant-check">Check package</button>
+  <button id="variant-plan">Build flash plan</button>
+  <button id="variant-cancel" disabled>Cancel package check</button>
+  <p id="variant-status" role="status" aria-live="polite">choose a VPL and its package files</p>
   <pre id="variant-result"></pre>
 </details>
-<p><label><input id="manual-mode" type="checkbox"> Manual mode</label></p>
-<fieldset id="manual-controls" hidden>
-<legend>Manual USB diagnostics</legend>
-<button id="usb-choose">Select USB device</button>
-<label>Bulk route <select id="usb-route" disabled></select></label>
-<button id="usb-open" disabled>Open</button>
-<button id="usb-close" disabled>Close</button>
-<p>
-  <label><input id="usb-rom-consent" type="checkbox"> I accept all risks associated</label>
-  <button id="usb-rom" disabled>Start ROM handshake</button>
-</p>
-<p>
-  <label>Size IN <input id="usb-length" type="number" value="64" min="1" max="1048576"></label>
-  <button id="usb-read" disabled>Read bulk IN</button>
-</p>
-<p>
-  <label>Bulk OUT (hex) <input id="usb-hex" placeholder="bytes" autocomplete="off"></label>
-</p>
-<p><label><input id="usb-consent" type="checkbox"> I accept all risks associated</label>
-  <button id="usb-write" disabled>Send bulk OUT</button>
-</p>
-<p id="usb-status" role="status" aria-live="polite">no device was chosen</p>
-<pre id="usb-result"></pre>
-</fieldset>
+
+<details>
+  <summary>Advanced: check one FPSX</summary>
+  <label>Firmware file <input id="file" type="file"></label>
+  <button id="cancel" disabled>Cancel</button>
+  <p id="status" role="status" aria-live="polite">choose file</p>
+  <pre id="result"></pre>
+</details>
+
+<details>
+  <summary>Advanced: firmware cooker</summary>
+  <p><a href="./cooker.html">Open firmware cooker</a></p>
+</details>
+
+<details>
+  <summary>Advanced: USB diagnostics</summary>
+  <label>Device <select id="phone-model"><option value="e6">Nokia E6</option></select></label>
+  <p><label><input id="dead-mode" type="checkbox"> Dead mode flashing</label></p>
+  <p id="normal-instructions">Connect the phone to USB, click Connect phone and select it</p>
+  <ol id="dead-instructions" hidden>
+    <li>Click Connect phone</li>
+    <li>Switch off the phone</li>
+    <li>Disconnect USB</li>
+    <li>Remove the battery</li>
+    <li>Connect USB</li>
+    <li>Insert the battery</li>
+    <li>Select the phone in the browser</li>
+  </ol>
+  <button id="phone-connect">Connect phone</button>
+  <p id="phone-status" role="status" aria-live="polite">phone not connected</p>
+  <pre id="phone-result"></pre>
+  <p><label><input id="manual-mode" type="checkbox"> Manual mode</label></p>
+  <fieldset id="manual-controls" hidden>
+    <legend>Manual USB diagnostics</legend>
+    <button id="usb-choose">Select USB device</button>
+    <label>Bulk route <select id="usb-route" disabled></select></label>
+    <button id="usb-open" disabled>Open</button>
+    <button id="usb-close" disabled>Close</button>
+    <p>
+      <label><input id="usb-rom-consent" type="checkbox"> I accept all risks associated</label>
+      <button id="usb-rom" disabled>Start ROM handshake</button>
+    </p>
+    <p>
+      <label>Size IN <input id="usb-length" type="number" value="64" min="1" max="1048576"></label>
+      <button id="usb-read" disabled>Read bulk IN</button>
+    </p>
+    <p><label>Bulk OUT (hex) <input id="usb-hex" placeholder="bytes" autocomplete="off"></label></p>
+    <p><label><input id="usb-consent" type="checkbox"> I accept all risks associated</label>
+      <button id="usb-write" disabled>Send bulk OUT</button></p>
+    <p id="usb-status" role="status" aria-live="polite">no device was chosen</p>
+    <pre id="usb-result"></pre>
+  </fieldset>
+</details>
+
 <script type="importmap">{"imports":{"@noble/hashes/sha2.js":"../node_modules/@noble/hashes/sha2.js"}}</script>
 <script type="module" src="./main.js"></script>
 <script type="module" src="./variant-ui.js"></script>
+<script type="module" src="./direct-ui.js"></script>
 <script type="module" src="./usb-ui.js"></script>
 </html>

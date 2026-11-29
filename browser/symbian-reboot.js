@@ -139,7 +139,12 @@ export async function rebootFromSymbian(device, route, {
         phase = "waiting-disconnect";
       });
     } catch (error) {
-      if (error.code !== "DISCONNECTED" || !disconnected || phase !== "sending-reboot" && phase !== "waiting-disconnect") throw error;
+      const rebootPhase = phase === "sending-reboot" || phase === "waiting-disconnect";
+      if (!rebootPhase) throw error;
+      if (!disconnected && (error.code === "IO" || error.code === "DISCONNECTED")) {
+        await Promise.race([disconnect, new Promise((resolve) => setTimeout(resolve, 1000))]);
+      }
+      if (!disconnected && error.code !== "DISCONNECTED") throw error;
     }
     controller.signal.throwIfAborted();
     clearTimeout(timer);

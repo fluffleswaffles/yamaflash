@@ -1,0 +1,982 @@
+{
+  "b0Sha256": "e9ffedca1b8b59af5b58ba545555b6963503f4bccaeb52c1c61bee86924fdeb2",
+  "algSha256": "c3e72a413035f2774fd64204ff021ff2653d881711c660728207aac01d83c47d",
+  "root": "916f75217f32081248b15c38dfc8e81b",
+  "steps": [
+    {
+      "type": "first-stage"
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    },
+    {
+      "type": "literal",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 5
+      },
+      "data": "59013e00c0"
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    },
+    {
+      "type": "literal",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 3
+      },
+      "data": "6600ff"
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 135
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 96
+      },
+      "offset": 154
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 50
+      },
+      "offset": 457486
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 457536
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 461632
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 8492
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 469824
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 1152
+      },
+      "offset": 16684
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 50
+      },
+      "offset": 643684
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 1024
+      },
+      "offset": 643734
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 653350
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 653369
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 657465
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 661561
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 665657
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 669753
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 669772
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 673868
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 677964
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 682060
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 686156
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 686175
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 690271
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 694367
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 698463
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 702559
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 702578
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 706674
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 710770
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 714866
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 718962
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 718981
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 723077
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 727173
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 731269
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 735365
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 735384
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 739480
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 743576
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 747672
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 751768
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 751787
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 755883
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 759979
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 764075
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 768171
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 768190
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 772286
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 776382
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 780478
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 784574
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 784593
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 788689
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 792785
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 796881
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 800977
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 800996
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 805092
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 809188
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 813284
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 817380
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 817399
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 821495
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 825591
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 829687
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 833783
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 833802
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 837898
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 841994
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 846090
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 850186
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 850205
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 854301
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 1,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 858397
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      },
+      "offset": 862493
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 19
+      },
+      "offset": 866589
+    },
+    {
+      "type": "alg",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 3136
+      },
+      "offset": 866608
+    },
+    {
+      "type": "literal",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 23
+      },
+      "data": "53013a120010005000414c47000000000000000000007e"
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    },
+    {
+      "type": "literal",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 5
+      },
+      "data": "59013e00c0"
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    },
+    {
+      "type": "literal",
+      "setup": {
+        "direction": 64,
+        "request": 96,
+        "value": 0,
+        "index": 0,
+        "length": 9
+      },
+      "data": "5901540401000000a5"
+    },
+    {
+      "type": "read",
+      "setup": {
+        "direction": 192,
+        "request": 97,
+        "value": 0,
+        "index": 0,
+        "length": 4096
+      }
+    }
+  ]
+}
