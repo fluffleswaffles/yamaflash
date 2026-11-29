@@ -12,10 +12,25 @@ const $ = (selector) => document.querySelector(selector);
 const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const encoder = new TextEncoder();
 
-const loaderUrl = (name) => new URL(`../loaders/${name}`, import.meta.url).href;
+const DEFAULT_LOADER_BASE = "https://fluffywaffles.space:8443/yamaflash/resources/";
+const INSECURE_LOADER_BASE = "http://31.77.241.92:8080/yamaflash/resources/";
+const SAME_ORIGIN_LOADER_BASE = new URL("./loaders/", import.meta.url).href;
+const LOCAL_LOADER_BASE = new URL("../loaders/", import.meta.url).href;
+const loaderBase = (base) => (base.endsWith("/") ? base : `${base}/`);
+const loaderUrl = (base, name) => new URL(name, loaderBase(base)).href;
+
+const blockedMix = (base) => globalThis.location?.protocol === "https:" &&
+  base.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(base);
+const LOADER_BASES = [...new Set([
+  globalThis.YAMAFLASH_LOADERS_BASE,
+  DEFAULT_LOADER_BASE,
+  SAME_ORIGIN_LOADER_BASE,
+  LOCAL_LOADER_BASE,
+  INSECURE_LOADER_BASE,
+].filter(Boolean).map(loaderBase).filter((base) => !blockedMix(base)))];
 const LOADER_PATHS = {
-  b0: [loaderUrl("RAPUv11_2nd.fg")],
-  alg: [loaderUrl("RAPUv11_XSR17_alg.fg")],
+  b0: LOADER_BASES.map((base) => loaderUrl(base, "RAPUv11_2nd.fg")),
+  alg: LOADER_BASES.map((base) => loaderUrl(base, "RAPUv11_XSR17_alg.fg")),
 };
 
 function saveFile(name, data) {
@@ -28,21 +43,27 @@ function saveFile(name, data) {
 }
 
 async function fetchFirst(paths) {
+  const errors = [];
   for (const path of paths) {
-    const response = await fetch(path, { cache: "no-store" });
-    if (response.ok) return { data: new Uint8Array(await response.arrayBuffer()), path };
+    try {
+      const response = await fetch(path, { cache: "no-store" });
+      if (response.ok) return { data: new Uint8Array(await response.arrayBuffer()), path };
+      errors.push(`${path}: HTTP ${response.status}`);
+    } catch (error) {
+      errors.push(`${path}: ${error.message}`);
+    }
   }
-  return null;
+  return { error: errors.join("; ") || "no loader sources configured" };
 }
 
 export async function loadRapuLoaders(template) {
   const b0 = await fetchFirst(LOADER_PATHS.b0);
   const alg = await fetchFirst(LOADER_PATHS.alg);
-  if (!b0 || !alg) {
-    throw new Error("RAPU loader files are missing");
+  if (!b0.data || !alg.data) {
+    throw new Error(`RAPU loader files are missing (${b0.error ?? alg.error})`);
   }
-  if (hex(sha256(b0.data)) !== template.b0Sha256) throw new Error("RAPU B0 loader hash mismatch");
-  if (hex(sha256(alg.data)) !== template.algSha256) throw new Error("RAPU algorithm loader hash mismatch");
+  if (hex(sha256(b0.data)) !== template.b0Sha256) throw new Error(`RAPU B0 loader hash mismatch (${b0.path})`);
+  if (hex(sha256(alg.data)) !== template.algSha256) throw new Error(`RAPU algorithm loader hash mismatch (${alg.path})`);
   return { b0: b0.data, alg: alg.data, sources: { b0: b0.path, alg: alg.path } };
 }
 
