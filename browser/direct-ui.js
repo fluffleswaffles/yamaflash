@@ -393,4 +393,4 @@ export function initDirectUi() {
   return { refresh, preflight };
 }
 
-if (typeof document !== "undefined") initDirectUi();
+if (typeof document !== "undefined" && document.querySelector("#direct-flash")) initDirectUi();

@@ -87,4 +87,4 @@ export function initCfwUi(){
 	refresh();
 }
 
-if(typeof document!=="undefined"){initCfwUi();}
+if(typeof document!=="undefined" && $("enable")){initCfwUi();}
