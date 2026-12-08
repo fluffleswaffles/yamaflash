@@ -263,7 +263,7 @@ export function initDirectUi() {
       if (!prepared) throw new Error("RAPU loader files are not ready");
       const { template, loaders } = prepared;
       let entries = [...$("#direct-files").files]
-        .filter((file) => /\.(fpsx|fpx)$/i.test(file.name))
+        .filter((file) => /\.(fpsx|fpx)$/i.test(file.name) && !/emmc|memorycard/i.test(file.name))
         .map((file) => ({ name: file.name, blob: file }));
       phase = "package";
       if (!entries.length) throw new Error("the selected folder has no .fpsx files");

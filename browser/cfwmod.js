@@ -2,7 +2,7 @@
 import {sha256} from "@noble/hashes/sha2.js";
 import {crc32, forceCrc32} from "./crc32.js";
 import {inspectFirmware} from "./firmware.js";
-import {extractCookerImage, inspectCooker, repackCookerImage} from "./fwcooker.js";
+import {eraseEndForRecord, extractCookerImage, inspectCooker, repackCookerImage} from "./fwcooker.js";
 import {buildRofs, listRofs, openRofs, putRofsFile} from "./rofs.js";
 
 const KFormat=1;
@@ -90,7 +90,7 @@ export async function applyModule(image, mod, {keep=[], signal}={}){
 		await putRofsFile(tree, p, data, {signal});
 	}
 	for(const [p, data] of replace){
-		if(!entryAt(tree, p)){fail("not in the base: "+p);}
+		if(!entryAt(tree, p) && !mod.optional.has(p)){fail("not in the base: "+p);}
 		await putRofsFile(tree, p, data, {signal});
 	}
 	const built=buildRofs(tree);
@@ -107,7 +107,7 @@ export async function applyModule(image, mod, {keep=[], signal}={}){
 	}
 	const had=new Set(oldFiles.map(fold));
 	const added=newFiles.filter((p)=>!had.has(fold(p))).map(fold).sort();
-	const wanted=[...mod.add.keys()].filter((p)=>!dataAt(base, p)).sort((a, b)=>fold(a)<fold(b) ? -1 : 1);
+	const wanted=[...mod.add.keys(), ...replace.keys()].filter((p)=>!dataAt(base, p)).sort((a, b)=>fold(a)<fold(b) ? -1 : 1);
 	if(added.join("\n")!==wanted.map(fold).join("\n")){fail("unexpected file set: "+added.join(", "));}
 	if(others(base).join("\n")!==others(res).join("\n")){fail("hidden/reference entries changed");}
 	for(const [p, data] of [...mod.add, ...replace]){
@@ -125,14 +125,117 @@ export async function applyModule(image, mod, {keep=[], signal}={}){
 	}};
 }
 
-export async function buildCfwRofs2(fpsx, mod, {keep=[], signal}={}){
+const KLockByte=0x2c;
+const KTocTokens=["SOS+CORE", "SOS*ENO", "SOS+ROFS", "SOS,ROFS"];
+const KExtendedTags=new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee]);
+
+async function crcPatchOffset(file, {signal}={}){
+	if(file.size<9){return 17;}
+	const prefix=await bytes(file.slice(0, 9));
+	signal?.throwIfAborted();
+	if(![0xb0, 0xb1, 0xb2].includes(prefix[0])){return 17;}
+	const dv=new DataView(prefix.buffer);
+	const bodyOffset=5+dv.getUint32(1, false), count=dv.getUint32(5, false);
+	if(bodyOffset<9 || bodyOffset>file.size){return 17;}
+	const hdr=await bytes(file.slice(0, bodyOffset));
+	signal?.throwIfAborted();
+	let pos=9;
+	for(let i=0; i<count && pos<bodyOffset; i++){
+		const tag=hdr[pos++];
+		const ext=KExtendedTags.has(tag);
+		if(pos+(ext ? 2 : 1)>bodyOffset){break;}
+		const len=ext ? (hdr[pos]<<8)|hdr[pos+1] : hdr[pos];
+		pos+=ext ? 2 : 1;
+		if(pos+len>bodyOffset){break;}
+		if(tag===0xf4 && len>=4){return pos;}
+		pos+=len;
+	}
+	return 17;
+}
+
+function parsePasubtoc(payload){
+	if(!payload.length || payload.length%32){return null;}
+	const view=new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+	const sections=[];
+	for(let off=0; off<payload.length; off+=32){
+		let ff=true;
+		for(let i=0; i<32; i++){if(payload[off+i]!==0xff){ff=false; break;}}
+		if(ff){break;}
+		let end=off+20;
+		while(end<off+32 && payload[end]!==0){end++;}
+		const name=String.fromCharCode(...payload.subarray(off+20, end));
+		if(!name){continue;}
+		sections.push({
+			offset: off,
+			start: view.getUint32(off, true),
+			length: view.getUint32(off+4, true),
+			name,
+			flag: payload[off+23],
+		});
+	}
+	return sections.some(({name})=>KTocTokens.some((tok)=>name.startsWith(tok))) ? sections : null;
+}
+
+async function findPasubtoc(file, fw, {signal}={}){
+	for(const rec of fw.flash_records){
+		if(rec.kind!==0x17 || !rec.size || rec.size>65536 || rec.size%32){continue;}
+		signal?.throwIfAborted();
+		const payload=await bytes(file.slice(rec.data_offset, rec.data_offset+rec.size));
+		const sections=parsePasubtoc(payload);
+		if(sections){return {record: rec, payload, sections};}
+	}
+	return null;
+}
+
+export async function unlockCoreRofs2(file, {fw, signal, onUnlock}={}){
+	const info=fw ?? await inspectFirmware(file, {signal});
+	const toc=await findPasubtoc(file, info, {signal});
+	if(!toc){return {fpsx: file, unlocked: false, crc32: null, range: null};}
+	const sec=toc.sections.find(({name})=>/^SOS.ROFS2$/.test(name));
+	if(!sec){return {fpsx: file, unlocked: false, crc32: null, range: null};}
+	const range={start: toc.record.address+sec.start, end: toc.record.address+sec.start+sec.length};
+	if(sec.flag===0x2c || sec.flag===0x2d){
+		return {fpsx: file, unlocked: false, crc32: null, range, flag: sec.flag};
+	}
+	if(sec.flag!==0x2a && sec.flag!==0x2b){
+		fail("unexpected core ROFS2 flag 0x"+sec.flag.toString(16));
+	}
+	onUnlock?.();
+	const payload=toc.payload.slice();
+	payload[sec.offset+23]=KLockByte;
+	const header=await bytes(file.slice(toc.record.offset, toc.record.data_offset));
+	let checksum=0;
+	for(let i=0; i<payload.length; i+=2){checksum^=(payload[i]<<8)|payload[i+1];}
+	new DataView(header.buffer).setUint16(7, checksum, false);
+	const last=header.length-1;
+	header[last]=255-(header.subarray(1, last).reduce((sum, b)=>sum+b, 0)&255);
+	const patched=new Blob([
+		file.slice(0, toc.record.offset),
+		header,
+		payload,
+		file.slice(toc.record.data_offset+toc.record.size),
+	]);
+	const want=await crc32(file, {signal});
+	const offset=await crcPatchOffset(patched, {signal});
+	const out=await forceCrc32(patched, want, {offset, signal});
+	return {fpsx: out, unlocked: true, crc32: want, range, oldFlag: sec.flag, flag: KLockByte};
+}
+
+export async function buildCfwRofs2(fpsx, mod, {keep=[], maxEnd, signal}={}){
 	const cooker=await inspectCooker(fpsx, {signal});
 	const g=cooker.groups.find(({repack_error})=>!repack_error);
 	if(cooker.firmware_type==="CORE" || !g || g.image_type==="UDA"){fail("not a rofs2 image");}
 	const {image, report}=await applyModule(await extractCookerImage(fpsx, g.index, {signal}), mod, {keep, signal});
-	if(image.size>g.image_size){fail("the cfw's rofs2 is "+(image.size-g.image_size)+" bytes too big for this image");}
+	const first=g.code_records[0];
+	const c8End=eraseEndForRecord(cooker.metadata, first);
+	const limitEnd=maxEnd!==undefined && maxEnd!==null && c8End!==null ? Math.min(maxEnd, c8End) :
+		(maxEnd ?? c8End);
+	const maxImageSize=limitEnd!==null ? Math.max(g.image_size, limitEnd-first.address-g.image_offset) : g.image_size;
+	if(image.size>maxImageSize){fail("the cfw's rofs2 is "+(image.size-maxImageSize)+" bytes too big for this image");}
 	const want=await crc32(fpsx, {signal});
-	const out=await forceCrc32(await repackCookerImage(fpsx, g.index, image, {signal}), want, {signal});
+	const repacked=await repackCookerImage(fpsx, g.index, image, {signal, maxEnd: limitEnd});
+	const offset=await crcPatchOffset(repacked, {signal});
+	const out=await forceCrc32(repacked, want, {offset, signal});
 	return {fpsx: out, crc32: want, report};
 }
 
@@ -142,21 +245,31 @@ export async function cookFolder(entries, mod, {keep=[], signal, onStatus=()=>{}
 		if(hits.length!==1){fail("expected one "+what+" in the folder, found "+hits.length);}
 		return hits[0];
 	};
-	const core=one(/\.core\.fpsx$/i, "*.core.fpsx"), rofs2=one(/\.rofs2\.fpsx$/i, "*.rofs2.fpsx");
+	const core=one(/(?:^|[._-])(?:core|mcu)\.(?:fpsx|fpx)$/i, "*.core.fpsx");
+	const rofs2=one(/(?:^|[._-])(?:rofs2|ppm1)\.(?:fpsx|fpx)$/i, "*.rofs2.fpsx");
 	onStatus("reading the core version");
-	const have=await coreVersion(core.blob, {signal});
+	const coreFw=await inspectFirmware(core.blob, {signal});
+	const have=await coreVersionFromFirmware(core.blob, coreFw, {signal});
 	if(have!==mod.core){fail("core "+(have ?? "unknown")+", the cfw needs "+mod.core+" (e6bfix.ldd is built for that kernel)");}
+	const coreInfo=await unlockCoreRofs2(core.blob, {
+		fw: coreFw,
+		signal,
+		onUnlock: ()=>onStatus("unlocking rofs2 in "+core.name),
+	});
 	onStatus("putting e6cfw "+mod.version+" on "+rofs2.name);
-	const {fpsx, crc32: crc, report}=await buildCfwRofs2(rofs2.blob, mod, {keep, signal});
+	const {fpsx, crc32: crc, report}=await buildCfwRofs2(rofs2.blob, mod, {keep, maxEnd: coreInfo.range?.end, signal});
 	return {
-		entries: entries.map((e)=>e===rofs2 ? {name: e.name, blob: fpsx} : e),
+		entries: entries.map((e)=>e===rofs2 ? {name: e.name, blob: fpsx} :
+			(e===core && coreInfo.unlocked ? {name: e.name, blob: coreInfo.fpsx} : e)),
 		rofs2: {name: rofs2.name, blob: fpsx, crc32: crc},
-		core: have, report,
+		core: have,
+		coreUnlocked: coreInfo.unlocked,
+		coreFile: {name: core.name, blob: coreInfo.fpsx, crc32: coreInfo.crc32, unlocked: coreInfo.unlocked},
+		report,
 	};
 }
 
-export async function coreVersion(file, {signal}={}){
-	const fw=await inspectFirmware(file, {signal});
+async function coreVersionFromFirmware(file, fw, {signal}={}){
 	const recs=fw.flash_records.filter(({kind, address, size})=>kind===0x17 && address+size>KRofs1)
 		.sort((a, b)=>a.address-b.address);
 	if(!recs.length || recs[0].address>KRofs1){return null;}
@@ -176,4 +289,8 @@ export async function coreVersion(file, {signal}={}){
 	const b=await bytes(sw);
 	const s=b[0]===0xff && b[1]===0xfe ? new TextDecoder("utf-16le").decode(b.subarray(2)) : new TextDecoder().decode(b);
 	return s.split(/\\n|\r?\n/)[0].trim();
+}
+
+export async function coreVersion(file, {signal}={}){
+	return coreVersionFromFirmware(file, await inspectFirmware(file, {signal}), {signal});
 }

@@ -15,7 +15,23 @@ test("image names are classified by record kind and filename", () => {
   assert.equal(classifyImage("rofs3.fpsx", firmware([record(0, 4)])), "PPM2");
   assert.equal(classifyImage("uda.fpsx", firmware([record(0, 4)])), "UDA");
   assert.equal(classifyImage("APEONLY_eno.fpsx", firmware([record(0, 4)])), "ENO");
+  assert.equal(classifyImage("RM-609_111.140.0058_16G_emmc.fpsx", firmware([record(0, 4)])), "EMMC");
   assert.equal(classifyImage("image.fpsx", firmware([record(0, 4)])), "PPM");
+});
+
+test("emmc mass-memory images are ignored and do not collide with PPM slots", async () => {
+  const blobs = {
+    "core.fpsx": firmware([record(0, 0x100, 0x28)]),
+    "rofs2.fpsx": firmware([record(0x1000, 0x200)]),
+    "rofs3.fpsx": firmware([record(0x2000, 0x300)]),
+    "RM-609_111.140.0058_emmc.fpsx": firmware([record(0x5000, 0x400)]),
+  };
+  const entries = Object.keys(blobs).map((name) => ({ name, blob: new Blob(["x"]) }));
+  const plan = await buildFlashPlan(entries, {
+    inspect: async (blob) => blobs[entries.find((entry) => entry.blob === blob).name],
+  });
+  assert.deepEqual(plan.warnings, []);
+  assert.deepEqual(plan.flashOrder, ["MCU", "PPM1", "PPM2"]);
 });
 
 test("plan groups package images into the flash slots in order", async () => {

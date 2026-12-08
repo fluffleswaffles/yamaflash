@@ -14,6 +14,7 @@ export class FlashPlanError extends Error {
 
 export function classifyImage(name, firmware) {
   const text = lower(name);
+  if (text.includes("emmc") || text.includes("memorycard")) return "EMMC";
   if (text.includes("uda") || text.includes("cnt")) return "UDA";
   if (text.includes("eno") || text.includes("apeonly") || text.includes("ape_only")) return "ENO";
   if (text.includes("rofs2") || text.includes("ppm1")) return "PPM1";
@@ -71,7 +72,7 @@ export async function buildFlashPlan(entries, { signal, onProgress = () => {}, i
   }
   const bySlot = new Map();
   for (const image of images) {
-    if (image.kind === "UNKNOWN") continue;
+    if (image.kind === "UNKNOWN" || image.kind === "EMMC") continue;
     const list = bySlot.get(image.slot) ?? [];
     list.push(image);
     bySlot.set(image.slot, list);

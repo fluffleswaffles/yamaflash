@@ -225,6 +225,22 @@ test("without core-only the same partial package is refused before USB", async (
   }), { code: "PLAN" });
 });
 
+test("direct flash accepts a package with MCU, PPM1 and PPM2 when ENO is absent", async () => {
+  const make = (name) => ({ name, blob: new Blob(["x"]), firmware: { metadata: [], flash_records: [] } });
+  const images = [make("core.fpsx"), make("rofs2.fpsx"), make("rofs3.fpsx")];
+  const plan = {
+    kind: "flash-plan", images, warnings: [],
+    slots: [
+      { slot: "MCU", images: [images[0]] },
+      { slot: "PPM1", images: [images[1]] },
+      { slot: "PPM2", images: [images[2]] },
+    ],
+  };
+  await assert.rejects(directFlash({
+    device: { vendorId: 0x0421, productId: 0x0106 }, plan, template: {}, loaders: {},
+  }), (error) => error.code !== "PLAN");
+});
+
 test("polling getDevices also finds a re-enumerated phone the events missed", async () => {
   const usb = new EventTarget();
   const stale = { vendorId: 0x0421, productId: 0x0106 };

@@ -3,8 +3,9 @@ import {readdir, readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {test} from "node:test";
 import {sha256} from "@noble/hashes/sha2.js";
-import {applyModule, buildCfwRofs2, cookFolder, coreVersion, fetchModule, loadModule, moduleFromFiles} from "../cfwmod.js";
+import {applyModule, buildCfwRofs2, cookFolder, coreVersion, fetchModule, loadModule, moduleFromFiles, unlockCoreRofs2} from "../cfwmod.js";
 import {crc32, forceCrc32} from "../crc32.js";
+import {inspectFirmware} from "../firmware.js";
 import {extractCookerImage, inspectCooker} from "../fwcooker.js";
 import {buildRofs, listRofs, openRofs, putRofsFile} from "../rofs.js";
 
@@ -97,7 +98,11 @@ test("refuses a base that clashes, replaces an earlier cfw's files", async ()=>{
 	await assert.rejects(applyModule(new Blob([new Uint8Array(64)]), mod), /unsupported image signature/);
 	const ldd=await loadModule(module({...cfw, add: {...cfw.add, "/sys/bin/e6bfix.ldd": "driver"}}));
 	await assert.rejects(applyModule(await base({...stock, "/sys/bin/E6BFIX.LDD": "theirs"}), ldd), /already in the base: \/sys\/bin\/e6bfix.ldd/);
-	await assert.rejects(applyModule(await base({"/sys/bin/other.dll": "other"}), mod), /not in the base: \/resource\/apps\/Startup.mbm/);
+	const reqReplace=await loadModule(module({...cfw, tags: {}}));
+	await assert.rejects(applyModule(await base({"/sys/bin/other.dll": "other"}), reqReplace), /not in the base: \/resource\/apps\/Startup.mbm/);
+	const optAdded=await applyModule(await base({"/sys/bin/other.dll": "other"}), mod);
+	assert.equal(await read(await openRofs(optAdded.image), "/resource/apps/Startup.mbm"), "logo");
+	assert.deepEqual(optAdded.report.added, ["/resource/apps/Startup.mbm", "/resource/e6cfw.version", "/sys/bin/e6boot_0xe1000090.exe"]);
 	const again=await applyModule(await base({...stock, "/sys/bin/e6boot_0xe1000090.exe": "old menu"}), mod);
 	assert.equal(again.report.previous, "4 or older");
 	assert.deepEqual(again.report.added, ["/resource/e6cfw.version"]);
@@ -140,6 +145,110 @@ test("takes a module from a picked folder or from the page's server", async ()=>
 	await assert.rejects(fetchModule("http://x/m/", {fetch}), /bad line/);
 });
 
+test("unlocks SOS+ROFS2 -> SOS,ROFS2 in stock core and leaves 2C core unchanged", async ()=>{
+	function makeRecord(payload, {address=0x140000, marker=0x54, kind=0x17}={}){
+		const prefix=Uint8Array.of(marker, 1, kind, 14);
+		const header=new Uint8Array(14), v=new DataView(header.buffer);
+		let sum16=0;
+		for(let i=0; i<payload.length; i+=2){sum16^=(payload[i]<<8)|payload[i+1];}
+		v.setUint16(3, sum16, false);
+		v.setUint32(6, payload.length, false);
+		v.setUint32(10, address, false);
+		const s=[...prefix.subarray(1), ...header].reduce((a, b)=>a+b, 0);
+		return new Blob([prefix, header, Uint8Array.of(255-(s&255)), payload]);
+	}
+	function makeCore(rofs2Name){
+		const toc=new Uint8Array(96).fill(0xff), v=new DataView(toc.buffer);
+		const put=(idx, start, len, name)=>{
+			const off=idx*32;
+			toc.fill(0, off, off+32);
+			v.setUint32(off, start, true);
+			v.setUint32(off+4, len, true);
+			for(let i=0; i<name.length; i++){toc[off+20+i]=name.charCodeAt(i);}
+		};
+		put(0, 0x01280000, 0x0170e000, "SOS+CORE");
+		put(1, 0x0cb40000, 0x03b40000, rofs2Name);
+		// FPSX header with 20-byte TLV 0xf4 so offset 17..20 sits safely inside it
+		const hdr=new Uint8Array(5+4+2+20);
+		const hv=new DataView(hdr.buffer);
+		hdr[0]=0xb2;
+		hv.setUint32(1, hdr.length-5, false);
+		hv.setUint32(5, 1, false);
+		hdr[9]=0xf4;
+		hdr[10]=20;
+		return new Blob([hdr, makeRecord(toc, {address: 0x140000})]);
+	}
+	const stockCore=makeCore("SOS+ROFS2");
+	const want=await crc32(stockCore);
+	const res=await unlockCoreRofs2(stockCore);
+	assert.equal(res.unlocked, true);
+	assert.equal(res.oldFlag, 0x2b);
+	assert.equal(res.flag, 0x2c);
+	assert.deepEqual(res.range, {start: 0x0cc80000, end: 0x107c0000});
+	assert.equal(await crc32(res.fpsx), want);
+	const parsed=await inspectFirmware(res.fpsx);
+	const rec=parsed.flash_records[0];
+	const tocBytes=new Uint8Array(await res.fpsx.slice(rec.data_offset, rec.data_offset+rec.size).arrayBuffer());
+	assert.equal(String.fromCharCode(...tocBytes.subarray(52, 61)), "SOS,ROFS2");
+	// Non-standard TLV order before 0xf4: CRC compensation still lands inside TLV 0xf4, not clobbering earlier TLVs
+	const toc2=new Uint8Array(96).fill(0xff), v2=new DataView(toc2.buffer);
+	toc2.fill(0, 0, 64);
+	v2.setUint32(0, 0x01280000, true); v2.setUint32(4, 0x0170e000, true);
+	for(let i=0; i<8; i++){toc2[20+i]="SOS+CORE".charCodeAt(i);}
+	v2.setUint32(32, 0x0cb40000, true); v2.setUint32(36, 0x03b40000, true);
+	for(let i=0; i<9; i++){toc2[52+i]="SOS+ROFS2".charCodeAt(i);}
+	const hdr2=new Uint8Array(5+4+2+12+2+16);
+	const hv2=new DataView(hdr2.buffer);
+	hdr2[0]=0xb2; hv2.setUint32(1, hdr2.length-5, false); hv2.setUint32(5, 2, false);
+	hdr2[9]=0xc2; hdr2[10]=12; hdr2.fill(0x55, 11, 23);
+	hdr2[23]=0xf4; hdr2[24]=16; hdr2.fill(0x41, 25, 41);
+	const shiftedCore=new Blob([hdr2, makeRecord(toc2, {address: 0x140000})]);
+	const shiftedWant=await crc32(shiftedCore);
+	const shiftedOut=await unlockCoreRofs2(shiftedCore);
+	assert.equal(await crc32(shiftedOut.fpsx), shiftedWant);
+	const shiftedHdr=new Uint8Array(await shiftedOut.fpsx.slice(0, hdr2.length).arrayBuffer());
+	assert.deepEqual(shiftedHdr.subarray(9, 25), hdr2.subarray(9, 25));
+	// Already unlocked core is left untouched
+	const again=await unlockCoreRofs2(res.fpsx);
+	assert.equal(again.unlocked, false);
+	assert.equal(again.fpsx, res.fpsx);
+	assert.deepEqual(again.range, {start: 0x0cc80000, end: 0x107c0000});
+});
+
+test("grows a tight rofs2 fpsx into C8 partition space when applying a module", async ()=>{
+	const img=new Uint8Array(await (await base(stock)).arrayBuffer());
+	const chunk=1024;
+	const padLen=(chunk-(img.length%chunk))%chunk;
+	const firstRecPayload=new Uint8Array(img.length+padLen).fill(0xff);
+	firstRecPayload.set(img);
+	const prefix=Uint8Array.of(0x54, 1, 0x17, 14);
+	const rh=new Uint8Array(14), rv=new DataView(rh.buffer);
+	rh[1]=3;
+	let sum16=0;
+	for(let i=0; i<firstRecPayload.length; i+=2){sum16^=(firstRecPayload[i]<<8)|firstRecPayload[i+1];}
+	rv.setUint16(3, sum16, false);
+	rv.setUint32(6, firstRecPayload.length, false);
+	rv.setUint32(10, 0x0cc80400, false);
+	const s=[...prefix.subarray(1), ...rh].reduce((a, b)=>a+b, 0);
+	const c8=Uint8Array.of(0x01, 0x12, 0x0b, 0x00, 0x03, 0x00, 0x0c, 0xc8, 0x00, 0x00, 0x0c, 0xc9, 0xff, 0xff);
+	const hdr=new Uint8Array(5+4+2+20+2+c8.length);
+	const hv=new DataView(hdr.buffer);
+	hdr[0]=0xb2;
+	hv.setUint32(1, hdr.length-5, false);
+	hv.setUint32(5, 2, false);
+	hdr[9]=0xf4; hdr[10]=20;
+	hdr[31]=0xc8; hdr[32]=c8.length; hdr.set(c8, 33);
+	const tightFpsx=new Blob([hdr, prefix, rh, Uint8Array.of(255-(s&255)), firstRecPayload]);
+	const bigMod=await loadModule(module({...cfw, add: {...cfw.add, "/sys/bin/big.bin": "A".repeat(4096)}}));
+	const want=await crc32(tightFpsx);
+	const {fpsx}=await buildCfwRofs2(tightFpsx, bigMod);
+	assert.ok(fpsx.size>tightFpsx.size);
+	assert.equal(await crc32(fpsx), want);
+	const g=(await inspectCooker(fpsx)).groups.find(({repack_error})=>!repack_error);
+	const tree=await openRofs(await extractCookerImage(fpsx, g.index));
+	assert.equal(await read(tree, "/sys/bin/big.bin"), "A".repeat(4096));
+});
+
 const dir=process.env.ROFS_FIRMWARE_DIR;
 const sets=async (re)=>(await readdir(dir, {recursive: true, withFileTypes: true}))
 	.filter((f)=>f.isFile() && re.test(f.name)).map((f)=>join(f.parentPath, f.name));
@@ -158,7 +267,7 @@ test("builds a cfw rofs2 fpsx that keeps the vpl crc", {skip: !dir}, async (t)=>
 		const src=new Blob([await readFile(f)]);
 		const {fpsx, crc32: want}=await buildCfwRofs2(src, mod);
 		assert.equal(await crc32(fpsx), want, f);
-		assert.equal(fpsx.size, src.size);
+		assert.ok(fpsx.size>=src.size);
 		const g=(await inspectCooker(fpsx)).groups.find(({repack_error})=>!repack_error);
 		const tree=await openRofs(await extractCookerImage(fpsx, g.index));
 		assert.equal(await read(tree, "/sys/bin/e6boot_0xe1000090.exe"), "menu");
@@ -173,10 +282,14 @@ test("cooks a whole local flash set, refusing another core", {skip: !dir}, async
 	assert.equal(c.core, "111.140.0058");
 	assert.equal(c.entries.length, entries.length);
 	const swapped=c.entries.filter((e, i)=>e.blob!==entries[i].blob);
-	assert.deepEqual(swapped.map(({name})=>name), [c.rofs2.name]);
+	const expectedSwapped=c.coreUnlocked ? [c.coreFile.name, c.rofs2.name].sort() : [c.rofs2.name];
+	assert.deepEqual(swapped.map(({name})=>name).sort(), expectedSwapped);
 	assert.match(c.rofs2.name, /\.rofs2\.fpsx$/i);
 	assert.equal(await crc32(c.rofs2.blob), await crc32(entries.find(({name})=>name===c.rofs2.name).blob));
-	assert.equal(said.length, 2);
+	if(c.coreUnlocked){
+		assert.equal(await crc32(c.coreFile.blob), await crc32(entries.find(({name})=>name===c.coreFile.name).blob));
+	}
+	assert.equal(said.length, c.coreUnlocked ? 3 : 2);
 	await assert.rejects(cookFolder(entries, {...mod, core: "111.040.1511"}), /core 111.140.0058, the cfw needs 111.040.1511/);
 	await assert.rejects(cookFolder(entries.filter(({name})=>!/core/.test(name)), mod), /expected one \*.core.fpsx/);
 });

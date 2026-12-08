@@ -2,10 +2,10 @@ import {cookFolder, fetchModule, loadModule, moduleFromFiles} from "./cfwmod.js"
 
 const KBundled=new URL("./e6cfw/", import.meta.url);
 const $=(id)=>document.querySelector("#cfw-"+id);
-let bundled=null, picked=null, cooked=null, busy=false, url=null, looking=true;
+let bundled=null, picked=null, cooked=null, busy=false, url=null, coreUrl=null, looking=true;
 
 const fpsxEntries=()=>[...document.querySelector("#direct-files").files]
-	.filter((f)=>/\.(fpsx|fpx)$/i.test(f.name)).map((f)=>({name: f.name, blob: f}));
+	.filter((f)=>/\.(fpsx|fpx)$/i.test(f.name) && !/emmc|memorycard/i.test(f.name)).map((f)=>({name: f.name, blob: f}));
 const keep=()=>$("keep-splash").checked ? ["splash"] : [];
 const chosen=()=>picked ?? bundled;
 
@@ -22,11 +22,14 @@ function forget(){
 	cooked=null;
 	$("report").textContent="";
 	if(url){URL.revokeObjectURL(url); url=null;}
+	if(coreUrl){URL.revokeObjectURL(coreUrl); coreUrl=null;}
 	$("download").hidden=true;
+	if($("download-core")){$("download-core").hidden=true;}
 }
 
 function show(c){
 	const r=c.report, lines=["core "+c.core+", "+c.rofs2.name, "rofs2 crc "+c.rofs2.crc32.toString(16).padStart(8, "0")+" (kept)"];
+	if(c.coreUnlocked){lines.push("core: unlocked SOS+ROFS2 -> SOS,ROFS2 (crc "+c.coreFile.crc32.toString(16).padStart(8, "0")+" kept)");}
 	if(r.previous){lines.push("an e6cfw ("+r.previous+") was already on it, its files replaced");}
 	for(const p of r.added){lines.push("+ "+p);}
 	for(const p of r.replaced){lines.push("~ "+p);}
@@ -37,6 +40,13 @@ function show(c){
 	$("download").download=c.rofs2.name;
 	$("download").textContent="Download the cooked "+c.rofs2.name;
 	$("download").hidden=false;
+	if(c.coreUnlocked && $("download-core")){
+		coreUrl=URL.createObjectURL(c.coreFile.blob);
+		$("download-core").href=coreUrl;
+		$("download-core").download=c.coreFile.name;
+		$("download-core").textContent="Download the unlocked "+c.coreFile.name;
+		$("download-core").hidden=false;
+	}
 }
 
 async function cook({signal, onStatus}={}){

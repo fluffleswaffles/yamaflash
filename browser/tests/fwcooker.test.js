@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractCookerImage, inspectCooker, repackCookerImage } from "../fwcooker.js";
+import { eraseEndForRecord, extractCookerImage, inspectCooker, repackCookerImage } from "../fwcooker.js";
 
 const bytes = async (file) => new Uint8Array(await file.arrayBuffer());
 const rofs = (size = 32, tail = 0x12) => {
@@ -91,4 +91,40 @@ test("rejects unknown groups, overlaps, wrong image types and oversized replacem
   await assert.rejects(repackCookerImage(overlap, 0, new Blob([rofs()])), /contiguous/);
   const otherGroup = container(record(rofs()), record(rofs(), { address: 0xffe }));
   await assert.rejects(repackCookerImage(otherGroup, 0, new Blob([rofs()])), /overlaps/);
+});
+
+test("grows a repacked image into new 0x17 records up to maxEnd and parses C8 erase end", async () => {
+  const c8 = Uint8Array.of(
+    0x01, 0x12, 0x0b, 0x00, 0x03, 0x00,
+    0x0c, 0xc8, 0x00, 0x00,
+    0x10, 0x7b, 0xff, 0xff,
+  );
+  const meta = [{ tag: 0xc8, size: c8.length, value_hex: Array.from(c8, (b) => b.toString(16).padStart(2, "0")).join("") }];
+  assert.equal(eraseEndForRecord(meta, { asic: 0, memory_type: 3, partition: 0, address: 0x0cc80400 }), 0x107c0000);
+  assert.equal(eraseEndForRecord(meta, { asic: 0, memory_type: 3, partition: 0, address: 0x107c0000 }), null);
+
+  // Two contiguous records where the last one is shorter (like stock Nokia ROFS2)
+  const file = container(
+    record(Uint8Array.of(0xab, 0xcd), { marker: 0x5d, kind: 0x27, address: 0x1000 }),
+    record(Uint8Array.of(0, 0, ...rofs(62)), { address: 0x1000 }),
+    record(new Uint8Array(16).fill(0x22), { address: 0x1040 }),
+  );
+  const bigger = rofs(150, 0x77);
+  const out = await repackCookerImage(file, 0, new Blob([bigger]), { maxEnd: 0x1200 });
+  const after = await inspectCooker(out);
+  assert.equal(after.groups[0].code_records.length, 3);
+  assert.deepEqual(after.groups[0].code_records.map(({ address, size }) => [address, size]), [
+    [0x1000, 64], [0x1040, 64], [0x1080, 64],
+  ]);
+  const extracted = await bytes(await extractCookerImage(out, 0));
+  assert.deepEqual(extracted.subarray(0, bigger.length), bigger);
+  assert.ok(extracted.subarray(bigger.length).every((b) => b === 0xff));
+
+  // Rejects growth beyond maxEnd or overlapping a following code group
+  await assert.rejects(repackCookerImage(file, 0, new Blob([rofs(600)]), { maxEnd: 0x1200 }), /exceeds existing image space/);
+  const blocked = container(
+    record(rofs(64), { address: 0x1000 }),
+    record(rofs(32), { address: 0x1080 }),
+  );
+  await assert.rejects(repackCookerImage(blocked, 0, new Blob([rofs(140)]), { maxEnd: 0x2000 }), /overlaps/);
 });

@@ -270,7 +270,7 @@ export async function directFlash({
   const plan = preparedPlan ?? await buildFlashPlan(packageEntries, {
     signal, onProgress: (row) => onProgress({ step: "plan", ...row }),
   });
-  const required = coreOnly ? ["MCU"] : ["MCU", "PPM1", "PPM2", "ENO"];
+  const required = coreOnly ? ["MCU"] : ["MCU", "PPM1", "PPM2"];
   const missing = required.filter((slot) => !plan.slots.some((row) => row.slot === slot));
   if (missing.length) throw new FlashError(`package is missing ${missing.join(", ")}`, "PLAN");
   if (plan.warnings.length) throw new FlashError(plan.warnings.join("; "), "PLAN");
