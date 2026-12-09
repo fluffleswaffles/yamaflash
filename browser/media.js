@@ -150,6 +150,10 @@ export function controlStatus(frame) {
 export const mediaPoll = () => mediaFrame(flashMessage(MSG_POLL));
 export const statusPoll = () => mediaFrame(flashMessage(MSG_STATUS));
 export const phoneStatus = () => mediaFrame(flashMessage(MSG_PHONE_INFO, [{ kind: 0x29, data: Uint8Array.of(0) }]));
-export const closeSession = () => mediaFrame(flashMessage(MSG_RESTART, [{ kind: 0x33, data: Uint8Array.of(2) }]), LEG_BCAST);
+export const closeSession = (mode = "normal") => {
+  const code = mode === "local" ? 1 : mode === "normal" ? 2 : null;
+  if (code === null) throw new TypeError("restart mode must be 'normal' or 'local'");
+  return mediaFrame(flashMessage(MSG_RESTART, [{ kind: 0x33, data: Uint8Array.of(code) }]), LEG_BCAST);
+};
 export const erasePartition = (value) => mediaFrame(flashMessage(MSG_ERASE, [{ kind: 0x12, data: value }]));
-export const restart = () => mediaFrame(flashMessage(MSG_RESTART, [{ kind: 0x33, data: Uint8Array.of(2) }]), LEG_BCAST);
+export const restart = (mode = "normal") => closeSession(mode);

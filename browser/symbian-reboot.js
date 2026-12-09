@@ -13,11 +13,29 @@ export const deviceProfiles = Object.freeze({
       alternateSetting: 1, inEndpoint: 11, outEndpoint: 8, packetSize: 512,
     }),
   }),
+  e5: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0380, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  e7: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0335, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
 });
 
-function profileFor(device) {
+export function profileForDevice(device) {
   return Object.values(deviceProfiles).find((profile) =>
-    device?.vendorId === profile.vendorId && device.productId === profile.normalProductId);
+    device?.vendorId === profile.vendorId && device.productId === profile.normalProductId) ?? null;
+}
+
+export function normalProductIds() {
+  return Object.values(deviceProfiles).map((profile) => profile.normalProductId);
+}
+
+function profileFor(device) {
+  return profileForDevice(device) ?? undefined;
 }
 
 function requireDevice(device, profile) {
@@ -38,17 +56,43 @@ function failModeReply(message, raw, transactionId) {
   fail(`${message}, query: ${hex(encodeSymbianModeQuery(transactionId))}, reply: ${hex(raw) || "empty"}`, "MODE_REPLY");
 }
 
+function isPhonetControl(iface) {
+  return Boolean(iface?.alternates.some((alt) => alt.alternateSetting === 0 &&
+    alt.interfaceClass === 2 && alt.interfaceSubclass === 0xfe && alt.interfaceProtocol === 0 &&
+    alt.endpoints.length === 0));
+}
+
 export function symbianRoute(device, profile = profileFor(device)) {
   requireDevice(device, profile);
   const expected = profile.route;
+  if (!expected) {
+    const candidates = bulkRoutes(device).filter((route) => {
+      const config = device.configurations.find((entry) => entry.configurationValue === route.configurationValue);
+      const control = config?.interfaces.find((entry) => entry.interfaceNumber === route.interfaceNumber - 1);
+      if (!isPhonetControl(control)) return false;
+      const iface = config.interfaces.find((entry) => entry.interfaceNumber === route.interfaceNumber);
+      const alt = iface?.alternates.find((entry) => entry.alternateSetting === route.alternateSetting);
+      return alt?.interfaceClass === 0x0a && alt.interfaceSubclass === 0 && alt.interfaceProtocol === 0 &&
+        alt.endpoints.length === 2 && alt.endpoints.every((ep) => ep.type === "bulk" && [64, 512].includes(ep.packetSize));
+    });
+    const interfaces = new Set(candidates.map((route) => `${route.configurationValue}:${route.interfaceNumber}`));
+    if (interfaces.size !== 1) fail("phone usb descriptors do not match the selected phonet profile", "ROUTE");
+    if (candidates.length === 1) return candidates[0];
+    const packetOf = (route) => {
+      const config = device.configurations.find((entry) => entry.configurationValue === route.configurationValue);
+      const iface = config?.interfaces.find((entry) => entry.interfaceNumber === route.interfaceNumber);
+      const alt = iface?.alternates.find((entry) => entry.alternateSetting === route.alternateSetting);
+      return Math.max(0, ...(alt?.endpoints ?? []).map((ep) => ep.packetSize ?? 0));
+    };
+    candidates.sort((left, right) => packetOf(right) - packetOf(left) || left.alternateSetting - right.alternateSetting);
+    return candidates[0];
+  }
   const candidates = bulkRoutes(device).filter((route) => {
     if (["configurationValue", "interfaceNumber", "alternateSetting", "inEndpoint", "outEndpoint"]
       .some((key) => route[key] !== expected[key])) return false;
     const config = device.configurations.find((entry) => entry.configurationValue === route.configurationValue);
     const control = config.interfaces.find((entry) => entry.interfaceNumber === expected.controlInterfaceNumber);
-    if (!control?.alternates.some((alt) => alt.alternateSetting === 0 &&
-        alt.interfaceClass === 2 && alt.interfaceSubclass === 0xfe && alt.interfaceProtocol === 0 &&
-        alt.endpoints.length === 0)) return false;
+    if (!isPhonetControl(control)) return false;
     const iface = config.interfaces.find((entry) => entry.interfaceNumber === route.interfaceNumber);
     const alt = iface.alternates.find((entry) => entry.alternateSetting === route.alternateSetting);
     return alt.interfaceClass === 0x0a && alt.interfaceSubclass === 0 && alt.interfaceProtocol === 0 &&

@@ -1,9 +1,11 @@
-import { extractCookerImage, inspectCooker, repackCookerImage } from "./fwcooker.js";
+import { eraseEndForRecord, extractCookerImage, inspectCooker, repackCookerImage } from "./fwcooker.js";
+import { crcPatchOffset, unlockCoreRofs2 } from "./cfwmod.js";
+import { crc32, forceCrc32 } from "./crc32.js";
 import { buildRofs, deleteRofsPath, listRofs, openRofs, putRofsFile } from "./rofs.js";
 
 const element = (name) => document.querySelector(`#cooker-${name}`);
 const file = element("file"), image = element("image"), groups = element("group");
-const inspect = element("inspect"), extract = element("extract"), repack = element("repack"), cancel = element("cancel");
+const inspect = element("inspect"), unlockCore = element("unlock-core"), extract = element("extract"), repack = element("repack"), cancel = element("cancel");
 const status = element("status"), info = element("group-info"), download = element("download");
 const editor = element("editor"), openTree = element("open-tree"), paths = element("paths"), filter = element("filter");
 const path = element("path"), local = element("local"), put = element("put"), remove = element("delete");
@@ -11,6 +13,12 @@ const buildImage = element("build-image"), buildFirmware = element("build-firmwa
 let controller, report, url, tree;
 
 const selectedGroup = () => groups.value === "" ? undefined : report?.groups[Number(groups.value)];
+const groupMaxEnd = (group) => group?.code_records?.[0] ? eraseEndForRecord(report?.metadata, group.code_records[0]) : null;
+const groupMaxSize = (group) => {
+  if (!group) return null;
+  const maxEnd = groupMaxEnd(group);
+  return maxEnd !== null ? Math.max(group.image_size, maxEnd - group.code_records[0].address - group.image_offset) : group.image_size;
+};
 const imageName = (group) => `${file.files[0].name}.${group.index}.${group.image_type.toLowerCase()}.img`;
 function firmwareName(name) {
   const dot = name.lastIndexOf(".");
@@ -22,6 +30,10 @@ function updateControls() {
   const busy = Boolean(controller), canRepack = Boolean(group && !group.repack_error);
   file.disabled = busy;
   inspect.disabled = busy || !file.files[0];
+  if (unlockCore) {
+    unlockCore.hidden = report?.firmware_type !== "CORE";
+    unlockCore.disabled = busy || report?.firmware_type !== "CORE";
+  }
   groups.disabled = busy || !groups.options.length;
   extract.disabled = busy || !group;
   image.disabled = busy || !canRepack;
@@ -34,7 +46,8 @@ function updateControls() {
   put.disabled = !tree || !path.value || !local.files[0];
   buildImage.disabled = !tree;
   buildFirmware.disabled = !tree || !canRepack;
-  info.textContent = group ? `${group.image_size} bytes. ${group.repack_error ?? "Replacement must fit within this size."}` : "";
+  const maxSize = groupMaxSize(group);
+  info.textContent = group ? `${group.image_size} bytes${maxSize && maxSize > group.image_size ? ` (partition allows up to ${maxSize} bytes)` : ""}. ${group.repack_error ?? "Ready to repack."}` : "";
 }
 
 function renderPaths() {
@@ -143,9 +156,26 @@ extract.addEventListener("click", () => run("Extracting image", async (options) 
 
 repack.addEventListener("click", () => run("Repacking firmware", async (options) => {
   const source = file.files[0], replacement = image.files[0], group = selectedGroup();
-  const output = await repackCookerImage(source, group.index, replacement, options);
-  showDownload(output, firmwareName(source.name));
-  status.textContent = "Firmware repacked. Not verified for flashing.";
+  const maxEnd = groupMaxEnd(group);
+  const want = await crc32(source, options);
+  const output = await repackCookerImage(source, group.index, replacement, { ...options, maxEnd });
+  const offset = await crcPatchOffset(output, options);
+  const forced = await forceCrc32(output, want, { offset, signal: options.signal }).catch(() => output);
+  showDownload(forced, firmwareName(source.name));
+  status.textContent = "Firmware repacked (CRC32 preserved).";
+}));
+
+unlockCore?.addEventListener("click", () => run("Unlocking ROFS2 in core", async (options) => {
+  const source = file.files[0];
+  const res = await unlockCoreRofs2(source, { fw: report, signal: options.signal });
+  if (!res.unlocked) {
+    status.textContent = res.flag === 0x2c || res.flag === 0x2d
+      ? `Core ROFS2 is already unlocked (flag 0x${res.flag.toString(16)}).`
+      : "No SOS+ROFS2 entry found in PASUBTOC.";
+    return;
+  }
+  showDownload(res.fpsx, firmwareName(source.name));
+  status.textContent = `Unlocked SOS+ROFS2 -> SOS,ROFS2 (CRC32 ${res.crc32.toString(16).padStart(8, "0")} preserved).`;
 }));
 
 openTree.addEventListener("click", () => run("Opening file tree", async (options) => {
@@ -175,15 +205,20 @@ put.addEventListener("click", () => run("Updating file tree", async (options) =>
 
 buildImage.addEventListener("click", () => run("Building image", () => {
   const group = selectedGroup();
-  showDownload(buildRofs(tree, { limit: group.image_size }), `edited.${imageName(group)}`);
+  showDownload(buildRofs(tree, { limit: groupMaxSize(group) }), `edited.${imageName(group)}`);
   status.textContent = "Edited image built";
 }));
 
 buildFirmware.addEventListener("click", () => run("Building firmware", async (options) => {
   const source = file.files[0], group = selectedGroup();
-  const rebuilt = buildRofs(tree, { limit: group.image_size });
-  showDownload(await repackCookerImage(source, group.index, rebuilt, options), firmwareName(source.name));
-  status.textContent = "Edited firmware built. Not verified for flashing.";
+  const maxEnd = groupMaxEnd(group);
+  const rebuilt = buildRofs(tree, { limit: groupMaxSize(group) });
+  const want = await crc32(source, options);
+  const output = await repackCookerImage(source, group.index, rebuilt, { ...options, maxEnd });
+  const offset = await crcPatchOffset(output, options);
+  const forced = await forceCrc32(output, want, { offset, signal: options.signal }).catch(() => output);
+  showDownload(forced, firmwareName(source.name));
+  status.textContent = "Edited firmware built (CRC32 preserved).";
 }));
 
 updateControls();

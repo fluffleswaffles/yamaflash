@@ -25,8 +25,95 @@ function setupFromTemplate(row) {
   };
 }
 
+const EXTENDED_TAGS = new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee]);
+
+function parseAlgRecords(alg) {
+  if (alg.length < 9 || ![0xb0, 0xb1, 0xb2].includes(alg[0])) return null;
+  const view = new DataView(alg.buffer, alg.byteOffset, alg.byteLength);
+  const bodyOffset = 5 + view.getUint32(1, false);
+  const count = view.getUint32(5, false);
+  if (bodyOffset < 9 || bodyOffset > alg.length) throw new BootLoaderError("invalid algorithm loader header", "ALG_FORMAT");
+  let pos = 9;
+  for (let i = 0; i < count; i++) {
+    if (pos >= bodyOffset) throw new BootLoaderError("truncated algorithm loader metadata", "ALG_FORMAT");
+    const tag = alg[pos++];
+    const ext = EXTENDED_TAGS.has(tag);
+    if (pos + (ext ? 2 : 1) > bodyOffset) throw new BootLoaderError("truncated algorithm loader metadata", "ALG_FORMAT");
+    const length = ext ? (alg[pos] << 8) | alg[pos + 1] : alg[pos];
+    pos += (ext ? 2 : 1) + length;
+    if (pos > bodyOffset) throw new BootLoaderError("algorithm loader metadata exceeds header", "ALG_FORMAT");
+  }
+  if (pos !== bodyOffset) throw new BootLoaderError("algorithm loader metadata count mismatch", "ALG_FORMAT");
+  const records = [];
+  while (pos < alg.length) {
+    const offset = pos;
+    if (pos + 4 > alg.length) throw new BootLoaderError("truncated algorithm loader record", "ALG_FORMAT");
+    const marker = alg[pos], subblocks = alg[pos + 1], kind = alg[pos + 2], headerSize = alg[pos + 3];
+    if (![0x54, 0x56, 0x5d].includes(marker) || subblocks !== 1 || ![0x17, 0x27, 0x28].includes(kind)) {
+      throw new BootLoaderError(`unsupported algorithm loader record at 0x${offset.toString(16)}`, "ALG_FORMAT");
+    }
+    const dataOffset = pos + 4 + headerSize + 1;
+    if (dataOffset > alg.length) throw new BootLoaderError("truncated algorithm loader record header", "ALG_FORMAT");
+    let sum = 0;
+    for (let i = pos + 1; i < dataOffset; i++) sum += alg[i];
+    if ((sum & 255) !== 255) throw new BootLoaderError("algorithm loader record header checksum mismatch", "ALG_FORMAT");
+    const headerStart = pos + 4;
+    const [selector, location] = kind === 0x17 ? [0, 6] : [32, 37];
+    if (headerSize < location + 8) throw new BootLoaderError("short algorithm loader record header", "ALG_FORMAT");
+    const size = view.getUint32(headerStart + location, false);
+    if ((size & 1) || dataOffset + size > alg.length) throw new BootLoaderError("invalid algorithm loader record payload", "ALG_FORMAT");
+    let xor = 0;
+    for (let i = 0; i < size; i += 2) xor ^= (alg[dataOffset + i] << 8) | alg[dataOffset + i + 1];
+    const stored = (alg[headerStart + selector + 3] << 8) | alg[headerStart + selector + 4];
+    if (xor !== stored) throw new BootLoaderError("algorithm loader record payload checksum mismatch", "ALG_FORMAT");
+    const identifierHex = kind === 0x17 ? null : hex(alg.subarray(headerStart, headerStart + 20));
+    records.push({ offset, dataOffset, size, kind, identifierHex });
+    pos = dataOffset + size;
+  }
+  return records;
+}
+
+function algStageSteps(alg, rootHex) {
+  const records = parseAlgRecords(alg);
+  if (!records) return null;
+  const certs = records.filter((rec) => rec.kind === 0x27);
+  const matchingCerts = certs.filter((rec) => rec.identifierHex.startsWith(rootHex));
+  if (certs.length && !matchingCerts.length) {
+    throw new BootLoaderError(`algorithm loader has no certificate for root ${rootHex}`, "ROOT");
+  }
+  const steps = [];
+  for (const rec of records) {
+    if (rec.kind === 0x27 && !rec.identifierHex.startsWith(rootHex)) continue;
+    const headerLen = rec.dataOffset - rec.offset;
+    steps.push({
+      type: "write",
+      setup: { direction: 0x40, requestType: "vendor", recipient: "device", request: 0x60, value: 0, index: 0, length: headerLen },
+      data: alg.slice(rec.offset, rec.dataOffset),
+      offset: rec.offset,
+    });
+    for (let off = 0; off < rec.size; off += 0x1000) {
+      const end = Math.min(off + 0x1000, rec.size);
+      const length = end - off;
+      const more = end < rec.size;
+      steps.push({
+        type: "write",
+        setup: { direction: 0x40, requestType: "vendor", recipient: "device", request: 0x60, value: more ? 1 : 0, index: 0, length },
+        data: alg.slice(rec.dataOffset + off, rec.dataOffset + end),
+        offset: rec.dataOffset + off,
+      });
+    }
+  }
+  return steps;
+}
+
 function firstStageSteps(b0, root) {
-  const prepared = prepareRapuLoader(b0, root, { patchMarkers: true });
+  let prepared;
+  try {
+    prepared = prepareRapuLoader(b0, root, { patchMarkers: true });
+  } catch (error) {
+    if (/root/i.test(error.message)) throw new BootLoaderError(error.message, "ROOT");
+    throw error;
+  }
   const steps = [];
   for (let offset = 0; offset < prepared.body.length; offset += 0x1000) {
     const data = prepared.body.slice(offset, offset + 0x1000);
@@ -48,15 +135,24 @@ export function buildBootLoader({ b0, alg, root, template, verifyHashes = true }
     if (digest(alg) !== template.algSha256) throw new BootLoaderError("algorithm loader SHA-256 does not match the pinned set", "ALG_HASH");
   }
   const rootHex = hex(root);
-  if (template.root && template.root !== rootHex) {
+  const dynamicAlg = algStageSteps(alg, rootHex);
+  if (!dynamicAlg && template.root && template.root !== rootHex) {
     throw new BootLoaderError(`this template was captured for root ${template.root}, not ${rootHex}`, "ROOT");
   }
   const first = firstStageSteps(b0, root);
   const steps = [...first.steps];
+  let emittedAlg = false;
   for (const row of template.steps) {
     if (row.type === "first-stage") continue;
     if (row.type === "read") {
       steps.push({ type: "read", setup: setupFromTemplate(row), length: row.setup.length });
+      continue;
+    }
+    if (row.type === "alg" && dynamicAlg) {
+      if (!emittedAlg) {
+        steps.push(...dynamicAlg);
+        emittedAlg = true;
+      }
       continue;
     }
     if (!["alg", "literal"].includes(row.type)) throw new BootLoaderError("unknown boot template step", "TEMPLATE");

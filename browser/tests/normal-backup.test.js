@@ -78,3 +78,22 @@ test("a phone in normal mode is selected when it is not already granted", async 
   assert.equal(result.device, normalDevice);
   assert.ok(status.includes("connect the phone in normal mode and select it in the browser dialog"));
 });
+
+test("backupNormalMode recognizes E5 (0421:0380) and E7 (0421:0335) phones in normal mode", async () => {
+  for (const [name, productId] of [["E5-00", 0x0380], ["E7-00", 0x0335]]) {
+    const dev = { vendorId: 0x0421, productId, name, configurations: [config] };
+    let openedProfile = null;
+    const { deps } = fakes({
+      openIsi: async (_device, options) => {
+        openedProfile = options.profile;
+        return { phoneName: name, close: async () => {} };
+      },
+    });
+    const result = await backupNormalMode({ getDevices: async () => [dev] }, {
+      onStatus: () => {},
+      deps,
+    });
+    assert.equal(result.device, dev);
+    assert.equal(openedProfile.normalProductId, productId);
+  }
+});

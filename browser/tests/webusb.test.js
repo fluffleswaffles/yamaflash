@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WebUsbTransport, bulkRoutes } from "../webusb.js";
+import { WebUsbTransport, bulkRoutes, clearQuarantine } from "../webusb.js";
 
 function fixture() {
   const calls = [], usb = new EventTarget();
@@ -66,6 +66,8 @@ test("other setup failures are closed but remain quarantined", async () => {
   await assert.rejects(transport.open(route), { code: "IO" });
   assert.equal(transport.snapshot.state, "closed");
   assert.equal(transport.snapshot.quarantined, true);
+  assert.equal(clearQuarantine(device), true);
+  assert.equal(transport.snapshot.quarantined, false);
 });
 
 test("failed cleanup is reported without hiding the claim error", async () => {

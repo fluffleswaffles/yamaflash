@@ -13,7 +13,8 @@
   <h1>Firmware cooker</h1>
   <p>Inspect a local FPSX, edit a ROFS/ROFX image or repack an already rebuilt image</p>
   <p><label>Firmware file <input id="cooker-file" type="file"></label>
-    <button id="cooker-inspect" disabled>Inspect firmware</button></p>
+    <button id="cooker-inspect" disabled>Inspect firmware</button>
+    <button id="cooker-unlock-core" hidden>Unlock ROFS2 in core</button></p>
   <p><label>Image group <select id="cooker-group" disabled></select></label>
     <button id="cooker-extract" disabled>Extract image</button></p>
   <p id="cooker-group-info"></p>
@@ -31,7 +32,7 @@
   </fieldset>
   <p><label>Replacement image <input id="cooker-image" type="file" disabled></label>
     <button id="cooker-repack" disabled>Repack firmware</button></p>
-  <p>Repacking keeps block addresses and sizes</p>
+  <p>Repacking grows standalone ROFS images into their partition space when needed</p>
   <button id="cooker-cancel" disabled>Cancel</button>
   <p id="cooker-status" role="status" aria-live="polite">choose a firmware file</p>
   <p><a id="cooker-download" hidden>Download</a></p>

@@ -8,7 +8,7 @@ test("page has the e6 selector and keeps manual diagnostics hidden", async () =>
   const selector = html.match(/<select id="phone-model">([\s\S]*?)<\/select>/);
   assert.ok(selector);
   assert.deepEqual([...selector[1].matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)]
-    .map((match) => [match[1], match[2]]), [["e6", "Nokia E6"]]);
+    .map((match) => [match[1], match[2]]), [["e6", "Nokia E6"], ["e5", "Nokia E5"], ["e7", "Nokia E7"]]);
   assert.match(html, /<input id="manual-mode" type="checkbox">/);
   assert.match(html, /<fieldset id="manual-controls" hidden>/);
   assert.match(html, /<input id="dead-mode" type="checkbox"> Dead mode flashing/);

@@ -21,9 +21,37 @@
   <li>Click the button and keep the cable connected until the phone restarts</li>
 </ol>
 <p><label>Firmware folder <input id="direct-files" type="file" webkitdirectory multiple></label></p>
-<p><label><input id="direct-dead-mode" type="checkbox"> Dead mode flashing (skips PM/PP backup)</label></p>
+<p><label>Flash mode
+  <select id="direct-preset">
+    <option value="standard">Standard flash (MCU + ROFS2 + ROFS3 + ENO)</option>
+    <option value="stock-revert">Stock ROM revert (clean full flash + wipe UDA, no CFW)</option>
+    <option value="rofs2-only">ROFS2 only (fast CFW update, keeps Core &amp; user data)</option>
+    <option value="core-only">Core only (MCU recovery)</option>
+    <option value="custom">Custom partition slots</option>
+  </select>
+</label></p>
+<p><label><input id="direct-dead-mode" type="checkbox"> Dead mode flashing (skips normal-mode PM/PP backup)</label></p>
 <p><label><input id="direct-core-only" type="checkbox"> Core only (flash MCU only)</label></p>
-<p><label><input id="direct-include-uda" type="checkbox"> Wipe user data</label></p>
+<p><label><input id="direct-include-uda" type="checkbox"> Wipe user data (flash UDA / CNT1)</label></p>
+<details id="direct-tuning">
+  <summary>Fine-tuning flashing options</summary>
+  <fieldset>
+    <legend>Partition slots to flash</legend>
+    <label><input id="slot-mcu" type="checkbox" checked> MCU (Core + ROFS1)</label>
+    <label><input id="slot-ppm1" type="checkbox" checked> PPM1 (ROFS2)</label>
+    <label><input id="slot-ppm2" type="checkbox" checked> PPM2 (ROFS3)</label>
+    <label><input id="slot-cnt1" type="checkbox"> CNT1 (UDA / user data)</label>
+    <label><input id="slot-eno" type="checkbox" checked> ENO (when in package)</label>
+  </fieldset>
+  <p><label>Post-flash mode
+    <select id="direct-restart-mode">
+      <option value="normal">Normal mode</option>
+      <option value="local">Local mode (service)</option>
+    </select>
+  </label></p>
+  <p><label><input id="direct-boot-rpl" type="checkbox" checked> Backup RPL certificates (NPC/CCC/HWC/R&amp;D) in boot mode before first erase</label></p>
+  <p><label><input id="direct-skip-backup" type="checkbox"> Skip normal-mode PM/PP backup (use only if you already have a backup)</label></p>
+</details>
 <p><label><input id="cfw-enable" type="checkbox"> Add e6cfw to this firmware</label></p>
 <fieldset id="cfw-options" disabled>
   <legend>e6cfw</legend>
@@ -60,16 +88,53 @@
   <pre id="direct-log"></pre>
 </details>
 
-<h2>Backup</h2>
-<p>A backup is saved automatically before every flash. Keep the files!!</p>
+<h2>Backup &amp; Restore important sectors</h2>
+<p>Save PM (RF/calibration/simlock fields), PP (product profile), and RPL certificates (NPC, CCC, HWC, R&amp;D, VARIANT, PARTNERC, MDM_KEYS) without flashing. Keep the downloaded files safe!</p>
+<p>
+  <button id="backup-full">Full backup (PM + PP + RPL)</button>
+  <button id="backup-pm">Backup PM</button>
+  <button id="backup-pp">Backup PP</button>
+  <button id="backup-rpl-normal">Backup RPL (normal mode)</button>
+  <button id="backup-rpl-boot">Backup RPL (boot / dead mode)</button>
+  <button id="backup-boot-continue" hidden>Continue (select 0421:0106)</button>
+  <button id="backup-cancel" disabled>Cancel</button>
+</p>
+<p>
+  <label>PM range <input id="backup-pm-start" type="number" value="0" min="0" max="65535" style="width:5rem"> –
+    <input id="backup-pm-stop" type="number" value="999" min="0" max="65535" style="width:5rem"></label>
+  <label><input id="backup-rpl-ape" type="checkbox"> Include APE (_2nd) certificate bank</label>
+</p>
+<details>
+  <summary>Restore PM or PP backup</summary>
+  <p><label>Backup file (.pm or .pp) <input id="restore-file" type="file" accept=".pm,.pp,.txt"></label></p>
+  <p><label><input id="restore-consent" type="checkbox"> I understand writing PM/PP modifies device calibration and configuration.</label></p>
+  <p>
+    <button id="restore-preview" disabled>Dry-run check</button>
+    <button id="restore-write" disabled>Write to phone (with read-back verify)</button>
+  </p>
+</details>
 <p id="backup-status" role="status" aria-live="polite">no backup has been made yet</p>
+<pre id="backup-log"></pre>
+
+<h2>Service modes &amp; phone info</h2>
+<p>Read info or switch a connected Nokia E5 / E6 / E7 between Symbian modes (requires PC/Ovi Suite USB connection).</p>
+<p>
+  <button id="service-info">Read phone info</button>
+  <button id="service-mode-normal">Normal mode</button>
+  <button id="service-mode-local">Local mode</button>
+  <button id="service-mode-test">Test mode</button>
+  <button id="service-mode-flash">Reboot to flash mode</button>
+  <button id="service-cancel" disabled>Cancel</button>
+</p>
+<p id="service-status" role="status" aria-live="polite">ready</p>
+<pre id="service-result"></pre>
 
 <details>
   <summary>Advanced: check a firmware package</summary>
   <p>Check a local VPL and its file CRCs</p>
   <p><label>Variant packing list <input id="variant-manifest" type="file" accept=".vpl,.xml"></label></p>
   <p><label>Local package files <input id="variant-files" type="file" multiple></label></p>
-  <p><label>Expected RM (optional) <input id="variant-model" placeholder="RM-609" autocomplete="off"></label></p>
+  <p><label>Expected RM (optional) <input id="variant-model" placeholder="RM-609 / RM-626 / RM-632" autocomplete="off"></label></p>
   <button id="variant-check">Check package</button>
   <button id="variant-plan">Build flash plan</button>
   <button id="variant-cancel" disabled>Cancel package check</button>
@@ -92,7 +157,7 @@
 
 <details>
   <summary>Advanced: USB diagnostics</summary>
-  <label>Device <select id="phone-model"><option value="e6">Nokia E6</option></select></label>
+  <label>Device <select id="phone-model"><option value="e6">Nokia E6</option><option value="e5">Nokia E5</option><option value="e7">Nokia E7</option></select></label>
   <p><label><input id="dead-mode" type="checkbox"> Dead mode flashing</label></p>
   <p id="normal-instructions">Connect the phone to USB, click Connect phone and select it</p>
   <ol id="dead-instructions" hidden>
@@ -134,5 +199,6 @@
 <script type="module" src="./main.js"></script>
 <script type="module" src="./variant-ui.js"></script>
 <script type="module" src="./direct-ui.js"></script>
+<script type="module" src="./service-ui.js"></script>
 <script type="module" src="./usb-ui.js"></script>
 </html>

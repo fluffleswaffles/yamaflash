@@ -379,3 +379,65 @@ test("exclusive bulk exchange prevents unrelated bulk or control i/o", async () 
   assert.throws(() => saved.write(encodeSymbianReboot(2)), { code: "STATE" });
   await transport.close();
 });
+
+test("e5 and e7 profiles discover CDC Phonet bulk route dynamically without fixed interface numbers", () => {
+  for (const productId of [0x0380, 0x0335]) {
+    const dev = {
+      vendorId: 0x0421, productId,
+      configurations: [{
+        configurationValue: 1,
+        interfaces: [
+          { interfaceNumber: 6, alternates: [{ alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 0xfe, interfaceProtocol: 0, endpoints: [] }] },
+          { interfaceNumber: 7, alternates: [
+            { alternateSetting: 0, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [] },
+            { alternateSetting: 1, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+              { type: "bulk", direction: "in", endpointNumber: 5, packetSize: 512 },
+              { type: "bulk", direction: "out", endpointNumber: 4, packetSize: 512 },
+            ] },
+          ] },
+        ],
+      }],
+    };
+    assert.deepEqual(symbianRoute(dev), {
+      configurationValue: 1, interfaceNumber: 7, alternateSetting: 1, inEndpoint: 5, outEndpoint: 4,
+    });
+    dev.configurations[0].interfaces[0].alternates[0].interfaceSubclass = 0x02;
+    assert.throws(() => symbianRoute(dev), { code: "ROUTE" });
+  }
+});
+
+test("dynamic Phonet route handles multiple alternates on one data interface but rejects two interfaces", () => {
+  const dev = {
+    vendorId: 0x0421, productId: 0x0380,
+    configurations: [{
+      configurationValue: 1,
+      interfaces: [
+        { interfaceNumber: 10, alternates: [{ alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 0xfe, interfaceProtocol: 0, endpoints: [] }] },
+        { interfaceNumber: 11, alternates: [
+          { alternateSetting: 0, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [] },
+          { alternateSetting: 1, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+            { type: "bulk", direction: "in", endpointNumber: 3, packetSize: 64 },
+            { type: "bulk", direction: "out", endpointNumber: 2, packetSize: 64 },
+          ] },
+          { alternateSetting: 2, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+            { type: "bulk", direction: "in", endpointNumber: 5, packetSize: 512 },
+            { type: "bulk", direction: "out", endpointNumber: 4, packetSize: 512 },
+          ] },
+        ] },
+      ],
+    }],
+  };
+  assert.deepEqual(symbianRoute(dev), {
+    configurationValue: 1, interfaceNumber: 11, alternateSetting: 2, inEndpoint: 5, outEndpoint: 4,
+  });
+  dev.configurations[0].interfaces.push(
+    { interfaceNumber: 12, alternates: [{ alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 0xfe, interfaceProtocol: 0, endpoints: [] }] },
+    { interfaceNumber: 13, alternates: [
+      { alternateSetting: 1, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+        { type: "bulk", direction: "in", endpointNumber: 7, packetSize: 512 },
+        { type: "bulk", direction: "out", endpointNumber: 6, packetSize: 512 },
+      ] },
+    ] },
+  );
+  assert.throws(() => symbianRoute(dev), { code: "ROUTE" });
+});

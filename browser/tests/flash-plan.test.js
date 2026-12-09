@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildFlashPlan, classifyImage, planSummary } from "../flash-plan.js";
+import { selectFolderImages } from "../direct-ui.js";
 
 const record = (address, size, kind = 0x17, marker = 0x54) => ({
   marker, kind, address, size, asic: 0, memory_type: 3,
@@ -16,6 +17,7 @@ test("image names are classified by record kind and filename", () => {
   assert.equal(classifyImage("uda.fpsx", firmware([record(0, 4)])), "UDA");
   assert.equal(classifyImage("APEONLY_eno.fpsx", firmware([record(0, 4)])), "ENO");
   assert.equal(classifyImage("RM-609_111.140.0058_16G_emmc.fpsx", firmware([record(0, 4)])), "EMMC");
+  assert.equal(classifyImage("Wall-E_SW_MC004_Eurasia_2G_3.0.fpsx", firmware([record(0, 4)])), "EMMC");
   assert.equal(classifyImage("image.fpsx", firmware([record(0, 4)])), "PPM");
 });
 
@@ -80,4 +82,22 @@ test("missing ENO and duplicate slot images are reported", async () => {
   assert.deepEqual(plan.missing, ["PPM2", "ENO"]);
   assert.equal(plan.warnings.length, 1);
   assert.match(plan.warnings[0], /multiple images map to PPM1/);
+});
+
+test("selectFolderImages keeps shallowest folder images and skips VPL MemoryCardContent", async () => {
+  const mk = (name, rel, content = "x") => Object.assign(new File([content], name), { webkitRelativePath: rel });
+  const vpl = `<VariantPackingList><FileList><File><Name>custom_sd_image.fpsx</Name><FileSubType>MemoryCardContent</FileSubType></File></FileList></VariantPackingList>`;
+  const files = [
+    mk("RM632.vpl", "Firmware/RM632.vpl", vpl),
+    mk("rm632_101.003_prd.core.fpsx", "Firmware/rm632_101.003_prd.core.fpsx"),
+    mk("rm632_101.003_20.01_Russian_QW1_prd.rofs2.fpsx", "Firmware/rm632_101.003_20.01_Russian_QW1_prd.rofs2.fpsx"),
+    mk("Wall-E_SW_MC004_Eurasia_2G_3.0.fpsx", "Firmware/Wall-E_SW_MC004_Eurasia_2G_3.0.fpsx"),
+    mk("custom_sd_image.fpsx", "Firmware/custom_sd_image.fpsx"),
+    mk("rm632_101.003_07.01_German_QW3_prd.rofs2.fpsx", "Firmware/Turkish German/rm632_101.003_07.01_German_QW3_prd.rofs2.fpsx"),
+  ];
+  const picked = await selectFolderImages(files);
+  assert.deepEqual(picked.map((e) => e.name), [
+    "rm632_101.003_prd.core.fpsx",
+    "rm632_101.003_20.01_Russian_QW1_prd.rofs2.fpsx",
+  ]);
 });

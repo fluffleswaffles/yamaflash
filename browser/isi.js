@@ -1,5 +1,5 @@
 import { WebUsbTransport, UsbTransportError } from "./webusb.js";
-import { deviceProfiles, symbianRoute } from "./symbian-reboot.js";
+import { deviceProfiles, profileForDevice, symbianRoute } from "./symbian-reboot.js";
 
 const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const unhex = (text) => Uint8Array.from(text.match(/../g), (pair) => parseInt(pair, 16));
@@ -35,6 +35,14 @@ const frame = (template, transactionId) => {
 };
 
 export const PHONE_NAME = "1b00101b0006000100150100";
+export const MCU_SW = "1b00101b000a00050007000100000000";
+export const APE_SW = "1b00101b000a00060007000000000002";
+export const IMEI_PLAIN = "1b00101b00080006000041000000";
+export const PRODUCT_CODE = "1b00101b00060003000b0002";
+export const READ_MODE = "1b0010150006000701020000";
+export const SET_MODE = "1b0010150006000701010000";
+export const PHONE_MODES = Object.freeze({ normal: 0x01, test: 0x04, local: 0x05 });
+export const MODE_NAMES = Object.freeze({ 0x01: "normal", 0x04: "test", 0x05: "local", 0x0a: "normal" });
 export const GET_BLOCK = "1b0010230006000d000e0000";
 export const GET_LENGTH = "1b001023000a000d000c000000050000";
 export const GET_RECORD = "1b0010230012000d01040000000000000000000000000000";
@@ -52,6 +60,98 @@ export const PM_SCAN_SLACK = 1024;
 
 export function encodePhoneName(transactionId = 0) {
   return frame(PHONE_NAME, transactionId);
+}
+
+export function encodeMcuSw(transactionId = 0) {
+  return frame(MCU_SW, transactionId);
+}
+
+export function encodeApeSw(transactionId = 0) {
+  return frame(APE_SW, transactionId);
+}
+
+export function encodeImei(transactionId = 0) {
+  return frame(IMEI_PLAIN, transactionId);
+}
+
+export function encodeProductCode(transactionId = 0) {
+  return frame(PRODUCT_CODE, transactionId);
+}
+
+export function encodeReadMode(transactionId = 1) {
+  return frame(READ_MODE, transactionId);
+}
+
+export function encodeSetMode(mode, transactionId = 1) {
+  const code = typeof mode === "string" ? PHONE_MODES[mode.toLowerCase()] : mode;
+  if (code !== 0x01 && code !== 0x04 && code !== 0x05) {
+    throw new TypeError("mode must be 'normal' (1), 'test' (4), or 'local' (5)");
+  }
+  const data = frame(SET_MODE, transactionId);
+  data[10] = code;
+  return data;
+}
+
+export function parseModeReply(raw) {
+  if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
+  if (raw.length < 12 || raw[0] !== 0x1b || raw[3] !== 0x15) {
+    throw new UsbTransportError(`invalid mode reply: ${hex(raw)}`, "MODE_REPLY");
+  }
+  const kind = raw[9];
+  if (kind === 0x65) {
+    const modeCode = raw[10];
+    return { kind: "read", modeCode, mode: MODE_NAMES[modeCode] ?? `0x${modeCode.toString(16)}`, rawHex: hex(raw) };
+  }
+  if (kind === 0x64) {
+    return { kind: "set", ok: raw[10] === 0, status: raw[10], rawHex: hex(raw) };
+  }
+  throw new UsbTransportError(`unexpected mode reply id 0x${kind.toString(16)}: ${hex(raw)}`, "MODE_REPLY");
+}
+
+function phoneInfoSlice(raw, start = 16) {
+  const declared = raw.length >= 6 ? 6 + be16(raw, 4) : raw.length;
+  const end = declared >= start && declared <= raw.length ? declared : raw.length;
+  return raw.subarray(start, end);
+}
+
+function decodePhoneInfoText(bytes) {
+  let out = "";
+  for (const b of bytes) {
+    if (b >= 0x20 && b <= 0x7e) out += String.fromCharCode(b);
+    else if (b !== 0x00) out += " ";
+  }
+  return out.replace(/\s+/g, " ").trim() || null;
+}
+
+export function parseMcuSw(raw) {
+  if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
+  if (raw.length < 16 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
+    throw new UsbTransportError(`invalid MCUSW reply: ${hex(raw)}`, "INFO_REPLY");
+  }
+  if (raw[10] !== 0) return { version: null, status: raw[10], rawHex: hex(raw) };
+  return { version: decodePhoneInfoText(phoneInfoSlice(raw, 16)), status: 0, rawHex: hex(raw) };
+}
+
+export function parseImei(raw) {
+  if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
+  if (raw.length < 16 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
+    throw new UsbTransportError(`invalid IMEI reply: ${hex(raw)}`, "INFO_REPLY");
+  }
+  if (raw[10] !== 0) return { imei: null, status: raw[10], rawHex: hex(raw) };
+  const text = new TextDecoder("latin1").decode(phoneInfoSlice(raw, 12));
+  const match = /\d{14,17}/.exec(text);
+  return { imei: match ? match[0] : null, status: 0, rawHex: hex(raw) };
+}
+
+export function parseProductCode(raw) {
+  if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
+  if (raw.length < 16 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
+    throw new UsbTransportError(`invalid product code reply: ${hex(raw)}`, "INFO_REPLY");
+  }
+  if (raw[10] !== 0) return { productCode: null, status: raw[10], rawHex: hex(raw) };
+  const text = decodePhoneInfoText(phoneInfoSlice(raw, 16));
+  const match = text ? /[0-9A-Za-z]{6,10}/.exec(text) : null;
+  return { productCode: match ? match[0] : text, status: 0, rawHex: hex(raw) };
 }
 
 export function encodeBlockCount(field) {
@@ -193,7 +293,7 @@ export class IsiSession {
   }
 
   static async open(device, {
-    usb = globalThis.navigator?.usb, profile = deviceProfiles.e6, timeoutMs = 2500, signal,
+    usb = globalThis.navigator?.usb, profile = profileForDevice(device) ?? deviceProfiles.e6, timeoutMs = 2500, signal,
   } = {}) {
     if (!profile) throw new UsbTransportError("unsupported phone profile", "PROFILE");
     const route = symbianRoute(device, profile);
@@ -270,6 +370,50 @@ export class IsiSession {
     return parsePmWrite(await this.request(encodeWritePm(field, record, payload, this.#next()), {
       length: 64, timeoutMs: 5000,
     }));
+  }
+
+  async readMode(options) {
+    return parseModeReply(await this.request(encodeReadMode(this.#next()), { length: 64, ...options }));
+  }
+
+  async setMode(mode, options) {
+    return parseModeReply(await this.request(encodeSetMode(mode, this.#next()), { length: 64, ...options }));
+  }
+
+  async readMcuSw(options) {
+    return parseMcuSw(await this.request(encodeMcuSw(this.#next()), { length: 512, ...options }));
+  }
+
+  async readApeSw(options) {
+    return parseMcuSw(await this.request(encodeApeSw(this.#next()), { length: 512, ...options }));
+  }
+
+  async readImei(options) {
+    return parseImei(await this.request(encodeImei(this.#next()), { length: 128, ...options }));
+  }
+
+  async readProductCode(options) {
+    return parseProductCode(await this.request(encodeProductCode(this.#next()), { length: 128, ...options }));
+  }
+
+  async readInfo(options) {
+    const info = { phoneName: this.phoneName, mode: null, swVersion: null, imei: null, productCode: null };
+    if (this.#transport.snapshot.state === "open") {
+      try { info.mode = (await this.readMode(options)).mode; } catch { /* optional */ }
+    }
+    if (this.#transport.snapshot.state === "open") {
+      try { info.swVersion = (await this.readMcuSw(options)).version; } catch { /* optional */ }
+    }
+    if (!info.swVersion && this.#transport.snapshot.state === "open") {
+      try { info.swVersion = (await this.readApeSw(options)).version; } catch { /* optional */ }
+    }
+    if (this.#transport.snapshot.state === "open") {
+      try { info.imei = (await this.readImei(options)).imei; } catch { /* optional */ }
+    }
+    if (this.#transport.snapshot.state === "open") {
+      try { info.productCode = (await this.readProductCode(options)).productCode; } catch { /* optional */ }
+    }
+    return info;
   }
 
   async recover() {
@@ -367,14 +511,14 @@ export async function restorePm(session, fields, {
       if (dryRun) { written++; onProgress({ field, record, size: data.length, dryRun }); continue; }
       try {
         const reply = await session.writePm(field, record, data);
-        if (!reply.ok) throw new DumpError(`PM write rejected with status ${reply.status}`);
+        if (!reply.ok) throw new UsbTransportError(`PM write rejected with status ${reply.status}`, "PM_WRITE");
         if (readBack) {
           const measured = await session.getRecordLength(field, record);
           if (measured.status !== 0 || measured.length !== data.length) {
-            throw new DumpError(`PM readback length mismatch at ${field}/${record}`);
+            throw new UsbTransportError(`PM readback length mismatch at ${field}/${record}`, "PM_VERIFY");
           }
           const current = await session.readRecord(field, record, measured.length);
-          if (!sameBytes(current, data)) throw new DumpError(`PM readback mismatch at ${field}/${record}`);
+          if (!sameBytes(current, data)) throw new UsbTransportError(`PM readback mismatch at ${field}/${record}`, "PM_VERIFY");
         }
         written++;
       } catch (error) {
@@ -400,10 +544,10 @@ export async function restorePp(session, items, {
     if (dryRun) { written++; onProgress({ item, value, dryRun }); continue; }
     try {
       const reply = await session.writePp(item, value);
-      if (!reply.ok) throw new DumpError(`PP write rejected with status ${reply.status}`);
+      if (!reply.ok) throw new UsbTransportError(`PP write rejected with status ${reply.status}`, "PP_WRITE");
       if (readBack) {
         const current = await session.readPp(item);
-        if (current.status !== 0 || current.value !== value) throw new DumpError(`PP readback mismatch at item ${item}`);
+        if (current.status !== 0 || current.value !== value) throw new UsbTransportError(`PP readback mismatch at item ${item}`, "PP_VERIFY");
       }
       written++;
     } catch (error) {

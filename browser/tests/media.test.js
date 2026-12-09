@@ -59,8 +59,12 @@ test("program block is 28 bytes with the 19-byte head and pad", () => {
   assert.throws(() => programBlock(28, new Uint8Array(18), 0), TypeError);
 });
 
-test("restart builders stay byte-identical", () => {
+test("restart builders stay byte-identical and support local mode", () => {
   assert.equal(hex(restart()), "0000000e01f000005301330102c8");
+  assert.equal(hex(restart("normal")), "0000000e01f000005301330102c8");
+  assert.equal(hex(restart("local")), "0000000e01f000005301330101c9");
+  assert.equal(hex(closeSession("local")), "0000000e01f000005301330101c9");
+  assert.throws(() => restart("invalid"), TypeError);
   assert.equal(hex(flashMessage(MSG_ERASE, [{ kind: 0x12, data: unhex("0003000cc80000107bffff") }])),
     "5001120b0003000cc80000107bffff81");
 });

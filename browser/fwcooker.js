@@ -96,8 +96,8 @@ export function eraseEndForRecord(metadata, record) {
       const end = offset + 2 + subLen;
       if (end > bytes.length) { break; }
       if (subTag === 0x12 && subLen >= 11 && (subLen - 3) % 8 === 0) {
-        const asic = bytes[offset + 2], memoryType = bytes[offset + 3], partition = bytes[offset + 4];
-        if (asic === record.asic && memoryType === record.memory_type && partition === record.partition) {
+        const asic = bytes[offset + 2], memoryType = bytes[offset + 3];
+        if (asic === record.asic && memoryType === record.memory_type) {
           for (let at = offset + 5; at + 8 <= end; at += 8) {
             const rangeStart = view.getUint32(at, false), rangeEnd = view.getUint32(at + 4, false);
             if (rangeStart <= record.address && record.address <= rangeEnd) { return rangeEnd + 1; }

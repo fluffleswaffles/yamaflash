@@ -1,8 +1,8 @@
-import { requestNokiaDevice } from "./webusb.js";
+import { clearQuarantine, requestNokiaDevice } from "./webusb.js";
 import { IsiSession, dumpPm, dumpPp } from "./isi.js";
 import { AdlSession, adlMediaRoute, dumpRpl } from "./adl.js";
 import { backupFiles, mergeManifest } from "./backup.js";
-import { deviceProfiles, rebootFromSymbian, symbianRoute } from "./symbian-reboot.js";
+import { deviceProfiles, normalProductIds, profileForDevice, rebootFromSymbian, symbianRoute } from "./symbian-reboot.js";
 import { directFlash } from "./flash-engine.js";
 import { buildFlashPlan } from "./flash-plan.js";
 import { cfwEntries } from "./cfw-ui.js";
@@ -33,7 +33,33 @@ const LOADER_PATHS = {
   alg: LOADER_BASES.map((base) => loaderUrl(base, "RAPUv11_XSR17_alg.fg")),
 };
 
-function saveFile(name, data) {
+const MEMORY_CARD_RE = /(?:emmc|memorycard|(?:^|[_-])mc\d{2,}(?:[_.-]|$)|(?:^|[_-])mmc(?:[_.-]|$)|sdcard)/i;
+
+export async function selectFolderImages(fileList) {
+  const all = [...fileList];
+  const depthOf = (file) => (file.webkitRelativePath ? file.webkitRelativePath.split("/").length : 1);
+  const vplExcluded = new Set();
+  for (const file of all) {
+    if (!/\.vpl$/i.test(file.name)) continue;
+    try {
+      const text = await file.text();
+      for (const match of text.matchAll(/<File>[\s\S]*?<Name>([^<]+)<\/Name>[\s\S]*?<FileSubType>MemoryCardContent<\/FileSubType>[\s\S]*?<\/File>/gi)) {
+        vplExcluded.add(match[1].trim().toLowerCase());
+      }
+    } catch { /* ignore unreadable vpl */ }
+  }
+  const candidates = all.filter((file) =>
+    /\.(fpsx|fpx)$/i.test(file.name) &&
+    !MEMORY_CARD_RE.test(file.name) &&
+    !vplExcluded.has(file.name.toLowerCase()));
+  if (!candidates.length) return [];
+  const minDepth = Math.min(...candidates.map(depthOf));
+  return candidates
+    .filter((file) => depthOf(file) === minDepth)
+    .map((file) => ({ name: file.name, blob: file }));
+}
+
+export function saveFile(name, data) {
   const url = URL.createObjectURL(new Blob([data]));
   const link = document.createElement("a");
   link.href = url;
@@ -68,7 +94,7 @@ export async function loadRapuLoaders(template) {
 }
 
 export async function backupNormalMode(usb, {
-  signal, onStatus,
+  signal, onStatus, profile,
   deps: {
     requestDevice = requestNokiaDevice,
     openIsi = (device, options) => IsiSession.open(device, options),
@@ -84,13 +110,18 @@ export async function backupNormalMode(usb, {
   if (granted.some((device) => device.vendorId === 0x0421 && device.productId === 0x0106)) {
     throw new Error("the phone is in 0421:0106 flash mode");
   }
+  const allowedPids = profile ? [profile.normalProductId] : normalProductIds();
   const existing = granted.find((device) => device.vendorId === 0x0421 &&
-    device.productId === deviceProfiles.e6.normalProductId);
+    allowedPids.includes(device.productId));
   onStatus(existing ? "opening the normal-mode phone" : "connect the phone in normal mode and select it in the browser dialog");
-  const device = existing ?? await requestDevice({ productId: deviceProfiles.e6.normalProductId });
+  const device = existing ?? await requestDevice(profile
+    ? { productId: profile.normalProductId }
+    : { productIds: allowedPids });
+  clearQuarantine(device);
+  const activeProfile = profile ?? profileForDevice(device) ?? deviceProfiles.e6;
   let isi;
   try {
-    isi = await openIsi(device, { profile: deviceProfiles.e6, signal });
+    isi = await openIsi(device, { profile: activeProfile, signal });
   } catch (error) {
     throw new Error(`cannot open the normal-mode phone pipe: ${error.message}`);
   }
@@ -139,6 +170,7 @@ export async function backupNormalMode(usb, {
       await adl.close().catch(() => {});
     }
   } catch (error) {
+    clearQuarantine(device);
     onStatus(`certificate backup skipped: ${error.message}`);
   }
   save("manifest.json", encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`));
@@ -161,7 +193,68 @@ export function initDirectUi() {
   const checkButton = $("#direct-check");
   const includeUda = $("#direct-include-uda");
   const deadSteps = $("#direct-dead-steps");
+  const preset = $("#direct-preset");
+  const restartMode = $("#direct-restart-mode");
+  const bootRpl = $("#direct-boot-rpl");
+  const skipBackup = $("#direct-skip-backup");
+  const cfwEnable = $("#cfw-enable");
+  const slotChecks = {
+    MCU: $("#slot-mcu"),
+    PPM1: $("#slot-ppm1"),
+    PPM2: $("#slot-ppm2"),
+    CNT1: $("#slot-cnt1"),
+    ENO: $("#slot-eno"),
+  };
   let controller = null, lines = [], prepared = null;
+
+  function applyPreset(name) {
+    if (!slotChecks.MCU) return;
+    if (name === "standard") {
+      slotChecks.MCU.checked = true;
+      slotChecks.PPM1.checked = true;
+      slotChecks.PPM2.checked = true;
+      slotChecks.CNT1.checked = includeUda.checked;
+      slotChecks.ENO.checked = true;
+      coreOnly.checked = false;
+    } else if (name === "stock-revert") {
+      slotChecks.MCU.checked = true;
+      slotChecks.PPM1.checked = true;
+      slotChecks.PPM2.checked = true;
+      slotChecks.CNT1.checked = true;
+      slotChecks.ENO.checked = true;
+      includeUda.checked = true;
+      coreOnly.checked = false;
+      if (cfwEnable?.checked) {
+        cfwEnable.checked = false;
+        cfwEnable.dispatchEvent(new Event("change"));
+      }
+    } else if (name === "rofs2-only") {
+      slotChecks.MCU.checked = false;
+      slotChecks.PPM1.checked = true;
+      slotChecks.PPM2.checked = false;
+      slotChecks.CNT1.checked = false;
+      slotChecks.ENO.checked = false;
+      includeUda.checked = false;
+      coreOnly.checked = false;
+    } else if (name === "core-only") {
+      slotChecks.MCU.checked = true;
+      slotChecks.PPM1.checked = false;
+      slotChecks.PPM2.checked = false;
+      slotChecks.CNT1.checked = false;
+      slotChecks.ENO.checked = false;
+      includeUda.checked = false;
+      coreOnly.checked = true;
+    }
+  }
+
+  function chosenSlots(plan) {
+    if (!slotChecks.MCU) return null;
+    const present = new Set(plan.slots.map((row) => row.slot));
+    const list = Object.entries(slotChecks)
+      .filter(([slot, el]) => el?.checked && (slot !== "ENO" || present.has("ENO")))
+      .map(([slot]) => slot);
+    return list;
+  }
 
   function stringify(value) {
     return JSON.stringify(value, (_, item) => typeof item === "bigint" ? item.toString() : item);
@@ -184,6 +277,11 @@ export function initDirectUi() {
     coreOnly.disabled = Boolean(controller);
     checkButton.disabled = Boolean(controller);
     includeUda.disabled = Boolean(controller);
+    if (preset) preset.disabled = Boolean(controller);
+    if (restartMode) restartMode.disabled = Boolean(controller);
+    if (bootRpl) bootRpl.disabled = Boolean(controller);
+    if (skipBackup) skipBackup.disabled = Boolean(controller);
+    for (const el of Object.values(slotChecks)) if (el) el.disabled = Boolean(controller);
     deadSteps.hidden = !deadMode.checked;
   }
 
@@ -211,19 +309,25 @@ export function initDirectUi() {
     });
   }
 
-  function selectPhone(prompt, signal) {
+  function selectPhone(prompt, signal, { onSelect } = {}) {
     return new Promise((resolve, reject) => {
+      let triggered = false;
       const cleanup = () => {
         continueButton.hidden = true;
         continueButton.removeEventListener("click", onClick);
         signal.removeEventListener("abort", onAbort);
       };
       const onClick = async () => {
+        if (onSelect && !triggered) {
+          triggered = true;
+          Promise.resolve().then(() => onSelect()).catch(() => {});
+        }
         try {
           const device = await requestNokiaDevice({ productId: 0x0106 });
           cleanup();
           resolve(device);
         } catch (error) {
+          if (error.name === "NotFoundError") return;
           cleanup();
           reject(error);
         }
@@ -237,7 +341,7 @@ export function initDirectUi() {
       continueButton.textContent = "Select phone";
       continueButton.hidden = false;
       continueButton.disabled = false;
-      continueButton.addEventListener("click", onClick, { once: true });
+      continueButton.addEventListener("click", onClick);
       signal.addEventListener("abort", onAbort, { once: true });
     });
   }
@@ -262,9 +366,7 @@ export function initDirectUi() {
     try {
       if (!prepared) throw new Error("RAPU loader files are not ready");
       const { template, loaders } = prepared;
-      let entries = [...$("#direct-files").files]
-        .filter((file) => /\.(fpsx|fpx)$/i.test(file.name) && !/emmc|memorycard/i.test(file.name))
-        .map((file) => ({ name: file.name, blob: file }));
+      let entries = await selectFolderImages($("#direct-files").files);
       phase = "package";
       if (!entries.length) throw new Error("the selected folder has no .fpsx files");
       entries = await cfwEntries(entries, { signal, onStatus: setStatus });
@@ -273,43 +375,70 @@ export function initDirectUi() {
         signal,
         onProgress: (row) => append(stringify({ step: "plan", ...row })),
       });
-      const required = coreOnly.checked ? ["MCU"] : ["MCU", "PPM1", "PPM2", "ENO"];
-      const missing = required.filter((slot) => !plan.slots.some((row) => row.slot === slot));
-      if (missing.length) throw new Error(`package is missing ${missing.join(", ")}`);
-      append(stringify({ step: "flash-selection", coreOnly: coreOnly.checked,
-        includeUda: !coreOnly.checked && includeUda.checked }));
+      const selectedSlots = chosenSlots(plan);
+      if (selectedSlots) {
+        if (!selectedSlots.length) throw new Error("select at least one partition slot to flash");
+        const missing = selectedSlots.filter((slot) => !plan.slots.some((row) => row.slot === slot));
+        if (missing.length) throw new Error(`package is missing ${missing.join(", ")}`);
+      } else {
+        const required = coreOnly.checked ? ["MCU"] : ["MCU", "PPM1", "PPM2"];
+        const missing = required.filter((slot) => !plan.slots.some((row) => row.slot === slot));
+        if (missing.length) throw new Error(`package is missing ${missing.join(", ")}`);
+      }
+      const targetRestart = restartMode?.value === "local" ? "local" : "normal";
+      const wantBootRpl = Boolean(bootRpl?.checked);
+      append(stringify({
+        step: "flash-selection", preset: preset?.value ?? null,
+        selectedSlots, coreOnly: coreOnly.checked,
+        includeUda: !coreOnly.checked && includeUda.checked,
+        restartMode: targetRestart, bootRpl: wantBootRpl,
+      }));
 
       let device;
       if (deadMode.checked) {
         phase = "dead-mode";
         progress.value = 35;
         device = await selectPhone("click Select phone, then put the phone into dead mode and choose it", signal);
-        setStatus("dead mode selected: PM/PP and certificate backup are skipped");
+        setStatus(wantBootRpl
+          ? "dead mode selected: PM/PP backup skipped, RPL certificates will be backed up before erase"
+          : "dead mode selected: PM/PP and certificate backup are skipped");
       } else {
-        phase = "backup";
-        setStatus("saving phone backup");
-        progress.value = 5;
-        const backup = await backupNormalMode(navigator.usb, {
-          signal, onStatus: (line) => { status.textContent = line; append(line); },
-        });
-        backupStatus.textContent = "backup saved to the browser download folder";
+        let normalDevice;
+        if (skipBackup?.checked) {
+          phase = "normal-select";
+          const allowed = normalProductIds();
+          const granted = await navigator.usb.getDevices();
+          normalDevice = granted.find((d) => d.vendorId === 0x0421 && allowed.includes(d.productId))
+            ?? await requestNokiaDevice({ productIds: allowed });
+          setStatus("normal-mode PM/PP backup skipped by user");
+        } else {
+          phase = "backup";
+          setStatus("saving phone backup");
+          progress.value = 5;
+          const backup = await backupNormalMode(navigator.usb, {
+            signal, onStatus: (line) => { status.textContent = line; append(line); },
+          });
+          backupStatus.textContent = "backup saved to the browser download folder";
+          normalDevice = backup.device;
+        }
         progress.value = 35;
         phase = "reboot";
-        setStatus("restarting the phone into flash mode");
-        let automatic = false;
-        try {
-          await rebootFromSymbian(backup.device, symbianRoute(backup.device), { usb: navigator.usb, signal });
-          await delay(2000, signal);
-          phase = "select-rom";
-          device = await selectPhone("the phone is restarting. Click Select phone and choose the restarted 0421:0106 device", signal);
-          automatic = true;
-        } catch (error) {
-          append(stringify({ step: "auto-restart-failed", code: error.code ?? null, message: error.message }));
-        }
-        if (!automatic) {
-          phase = "dead-mode";
-          device = await selectPhone("automatic restart did not reach flash mode. Click Select phone, put the phone into dead mode and choose it", signal);
-        }
+        const restartPrompt = skipBackup?.checked
+          ? "click Select phone to restart the phone into 0421:0106 flash mode and choose it when it appears"
+          : "save your backup files first, then click Select phone to restart the phone into 0421:0106 flash mode and choose it when it appears";
+        device = await selectPhone(restartPrompt, signal, {
+          onSelect: async () => {
+            setStatus("restarting the phone into flash mode");
+            try {
+              clearQuarantine(normalDevice);
+              await rebootFromSymbian(normalDevice, symbianRoute(normalDevice), { usb: navigator.usb, signal });
+            } catch (error) {
+              if (error.name === "AbortError") return;
+              append(stringify({ step: "auto-restart-failed", code: error.code ?? null, message: error.message }));
+              setStatus("automatic restart failed — put the phone into dead mode, click Select phone and choose it");
+            }
+          },
+        });
       }
       progress.value = 45;
 
@@ -323,14 +452,24 @@ export function initDirectUi() {
             usb: navigator.usb, signal,
             selectDevice: () => selectPhone("boot loader uploaded. Click Select phone and choose the restarted device", signal),
             skipUda: !includeUda.checked, coreOnly: coreOnly.checked,
+            selectedSlots: selectedSlots ?? undefined,
+            restartMode: targetRestart,
+            backupRpl: wantBootRpl,
+            onRpl: async (rpl) => {
+              const files = await backupFiles(rpl);
+              for (const file of files) saveFile(file.name, file.text ?? file.data);
+              backupStatus.textContent = `pre-erase RPL saved (${Object.keys(rpl.certs).length} certificates)`;
+            },
             onProgress: (row) => {
               append(stringify(row));
               if (row.step === "boot-loader") setStatus("uploading the boot loader");
+              else if (row.step === "rpl-backup-start") setStatus("backing up RPL certificates before erase");
+              else if (row.step === "rpl-cert") setStatus(`RPL ${row.bank} ${row.key}: ${row.empty ? "absent" : `${row.size} bytes`}`);
               else if (row.step === "record") setStatus(`writing ${row.slot} at ${row.address}: ${row.frameBytes} bytes`);
               else if (row.step === "program") setStatus(`written ${row.slot} at ${row.address}`);
               else if (row.step === "status") setStatus(`checking ${row.slot}`);
               else if (row.step === "restart") {
-                if (row.booted) setStatus("the phone rebooted into normal mode");
+                if (row.booted) setStatus(`the phone rebooted into ${targetRestart} mode`);
                 else if (row.flashMode) setStatus("the phone came back in flash mode; restart it by hand");
                 else if (row.disconnected) setStatus("the phone disconnected to reboot; check its screen");
                 else setStatus("the phone did not leave flash mode");
@@ -371,7 +510,7 @@ export function initDirectUi() {
     try {
       const device = await requestNokiaDevice({});
       const id = device.productId;
-      const name = id === 0x032f ? "normal mode" : id === 0x0106 ? "flash mode" : "unknown mode";
+      const name = profileForDevice(device) ? "normal mode" : id === 0x0106 ? "flash mode" : "unknown mode";
       setStatus(`the phone answers at 0421:${id.toString(16).padStart(4, "0")} (${name})`);
       append(stringify({ step: "check", vendorId: device.vendorId, productId: id }));
     } catch (error) {
@@ -384,8 +523,24 @@ export function initDirectUi() {
   cancel.addEventListener("click", () => controller?.abort());
   confirm.addEventListener("change", refresh);
   deadMode.addEventListener("change", refresh);
-  coreOnly.addEventListener("change", refresh);
-  includeUda.addEventListener("change", refresh);
+  coreOnly.addEventListener("change", () => {
+    if (preset) preset.value = coreOnly.checked ? "core-only" : "standard";
+    applyPreset(coreOnly.checked ? "core-only" : "standard");
+    refresh();
+  });
+  includeUda.addEventListener("change", () => {
+    if (slotChecks.CNT1) slotChecks.CNT1.checked = includeUda.checked;
+    refresh();
+  });
+  preset?.addEventListener("change", () => { applyPreset(preset.value); refresh(); });
+  for (const [slot, el] of Object.entries(slotChecks)) {
+    el?.addEventListener("change", () => {
+      if (slot === "CNT1") includeUda.checked = el.checked;
+      if (preset) preset.value = "custom";
+      coreOnly.checked = Boolean(slotChecks.MCU?.checked && !slotChecks.PPM1?.checked && !slotChecks.PPM2?.checked && !slotChecks.CNT1?.checked && !slotChecks.ENO?.checked);
+      refresh();
+    });
+  }
   $("#direct-files").addEventListener("change", refresh);
   refresh();
   preflight();

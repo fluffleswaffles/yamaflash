@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   encodeBlockCount, encodeRecordLength, encodeReadRecord, encodeReadPp, encodeWritePp,
-  encodeWritePm, parsePhoneName, parseBlockCount, parseRecordLength, parseRecordData,
+  encodeWritePm, encodeReadMode, encodeSetMode, parseModeReply, encodeMcuSw, encodeApeSw,
+  parseMcuSw, encodeImei, parseImei, encodeProductCode, parseProductCode, parsePhoneName,
+  parseBlockCount, parseRecordLength, parseRecordData,
   parsePp, parsePpWrite, parsePmWrite, dumpPm, dumpPp, restorePm, restorePp,
   planRecordReads, PM_CHUNK,
 } from "../isi.js";
@@ -190,4 +192,54 @@ test("manifest append is idempotent", async () => {
   assert.equal(files.length, 2);
   assert.equal(files[1].name, "NPC.bin");
   assert.equal(files[0].meta.certs.NPC.size, 2);
+});
+
+test("service mode and phone info frames match BEST Boots.pas vectors", () => {
+  assert.equal(hex(encodeReadMode(1)), "1b0010150006000701020000");
+  assert.equal(hex(encodeSetMode("normal", 1)), "1b0010150006000701010100");
+  assert.equal(hex(encodeSetMode("test", 1)), "1b0010150006000701010400");
+  assert.equal(hex(encodeSetMode("local", 1)), "1b0010150006000701010500");
+  assert.throws(() => encodeSetMode("invalid"), TypeError);
+
+  assert.deepEqual(parseModeReply(unhex("1b1000150006073c01650101")), {
+    kind: "read", modeCode: 1, mode: "normal", rawHex: "1b1000150006073c01650101",
+  });
+  assert.deepEqual(parseModeReply(unhex("1b1000150006073c01650505")), {
+    kind: "read", modeCode: 5, mode: "local", rawHex: "1b1000150006073c01650505",
+  });
+  assert.deepEqual(parseModeReply(unhex("1b1000150006073c01650404")), {
+    kind: "read", modeCode: 4, mode: "test", rawHex: "1b1000150006073c01650404",
+  });
+  assert.deepEqual(parseModeReply(unhex("1b1000150006073c01640000")), {
+    kind: "set", ok: true, status: 0, rawHex: "1b1000150006073c01640000",
+  });
+
+  assert.equal(hex(encodeMcuSw(0)), "1b00101b000a00050007000100000000");
+  assert.equal(hex(encodeApeSw(0)), "1b00101b000a00060007000000000002");
+  assert.equal(hex(encodeImei(0)), "1b00101b00080006000041000000");
+  assert.equal(hex(encodeProductCode(0)), "1b00101b00060003000b0002");
+
+  const swText = new TextEncoder().encode("V 111.140.0058\n17-07-12\nRM-609\n(c) Nokia\0\0");
+  const swReply = new Uint8Array(16 + swText.length);
+  swReply.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 10 + swText.length, 0x05, 0x00, 0x01, 0x08, 0x00, 0x01, 0x01, 0x2c, 0x00, 0x28]);
+  swReply.set(swText, 16);
+  assert.equal(parseMcuSw(swReply).version, "V 111.140.0058 17-07-12 RM-609 (c) Nokia");
+
+  const imeiText = new TextEncoder().encode("351234567890123\0");
+  const imeiReply = new Uint8Array(16 + imeiText.length);
+  imeiReply.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 10 + imeiText.length, 0x06, 0x00, 0x02, 0x01, 0x00, 0x01, 0x41, 0x14, 0x00, 0x10]);
+  imeiReply.set(imeiText, 16);
+  assert.equal(parseImei(imeiReply).imei, "351234567890123");
+
+  const pcText = new TextEncoder().encode("059F1G2\0");
+  const pcReply = new Uint8Array(16 + pcText.length);
+  pcReply.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 10 + pcText.length, 0x03, 0x00, 0x03, 0x0c, 0x00, 0x01, 0x02, 0x0c, 0x00, 0x08]);
+  pcReply.set(pcText, 16);
+  assert.equal(parseProductCode(pcReply).productCode, "059F1G2");
+
+  const errReply = new Uint8Array(16);
+  errReply.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 10, 0x05, 0x00, 0x01, 0x08, 0x01, 0x00]);
+  assert.equal(parseMcuSw(errReply).version, null);
+  assert.equal(parseImei(errReply).imei, null);
+  assert.equal(parseProductCode(errReply).productCode, null);
 });

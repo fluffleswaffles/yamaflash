@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { directFlash, watchRestart, programSelections, runMediaFlash } from "../flash-engine.js";
+import { directFlash, watchRestart, programSelections, runMediaFlash, switchBootedToNormal } from "../flash-engine.js";
 import { inspectFirmware } from "../firmware.js";
 
 const hex = (value) => Buffer.from(value).toString("hex");
@@ -271,4 +271,156 @@ test("the certificate name table from tag 0xed is sent before the flash data", a
   assert.match(table, /61052b0d4e5043/);
   assert.match(table, /2b0d504152544e455243/);
   assert.equal(session.media[1][8], 0x50);
+});
+
+test("restart watcher recognizes Nokia E5 (0421:0380) and E7 (0421:0335) as booted to normal mode", async () => {
+  for (const pid of [0x0380, 0x0335]) {
+    const usb = new EventTarget();
+    const stale = { vendorId: 0x0421, productId: 0x0106 };
+    usb.getDevices = async () => [stale, { vendorId: 0x0421, productId: pid }];
+    const watcher = watchRestart(usb, { oldDevice: stale });
+    const result = await watcher.wait({ timeoutMs: 1000 });
+    watcher.stop();
+    assert.deepEqual(result.productIds, [pid]);
+    assert.equal(result.booted, true);
+  }
+});
+
+test("runMediaFlash honors selectedSlots and local restartMode", async () => {
+  const mcu = await sourceFor([programmingRecord(new Uint8Array(32).fill(1), 0x1000)], "core.fpsx");
+  const ppm1 = await sourceFor([programmingRecord(new Uint8Array(32).fill(2), 0x2000)], "rofs2.fpsx");
+  const plan = {
+    kind: "flash-plan",
+    images: [mcu, ppm1],
+    slots: [
+      { slot: "MCU", images: [{ name: mcu.name, size: mcu.firmware.file_size }] },
+      { slot: "PPM1", images: [{ name: ppm1.name, size: ppm1.firmware.file_size }] },
+    ],
+  };
+  const session = recorder();
+  const res = await runMediaFlash(plan, session, {
+    selectedSlots: ["PPM1"],
+    restartMode: "local",
+  });
+  assert.deepEqual(res.slots, ["PPM1"]);
+  assert.equal(res.restartMode, "local");
+  assert.deepEqual(res.written.map((row) => row.address), [0x2000]);
+  assert.equal(hex(session.media.at(-1)), "0000000e01f000005301330101c9");
+});
+
+test("runMediaFlash with backupRpl sends 0x67, 0x60, 0x61 only once before reading certs and flashing", async () => {
+  const padded = (text) => { const data = new Uint8Array(13); data.set(new TextEncoder().encode(text)); return data; };
+  const names = ["NPC", "CCC", "HWC", "R&D", "PARTNERC"];
+  const value = new Uint8Array(1 + 13 * names.length);
+  value[0] = 1;
+  names.forEach((name, index) => value.set(padded(name), 1 + index * 13));
+  const record = programmingRecord(Uint8Array.from({ length: 32 }, (_, index) => index & 0xff), 512);
+  const blob = fpsx({ metadata: [
+    { tag: 0xc8, value: Uint8Array.of(0x01, 0x12, 0x01, 0x00) },
+    { tag: 0xed, value },
+  ], records: [record] });
+  const source = { name: "core.fpsx", blob, firmware: await inspectFirmware(new File([blob], "core.fpsx")) };
+
+  const events = [];
+  const session = {
+    async exchangeFramed(frame) {
+      events.push(`framed:${frame[8].toString(16)}`);
+      if (frame[8] === 0x67) return Uint8Array.of(0, 0, 0, 11, 1, 0x0e, 0, 0xe5, 0xc9, 0, 0xff);
+      if (frame[8] === 0x60) return Uint8Array.of(0, 0, 0, 11, 1, 0x0e, 0, 0xe5, 0xc5, 0, 0xff);
+      throw new Error(`unexpected framed msg 0x${frame[8].toString(16)}`);
+    },
+    async sendMedia(frame) {
+      events.push(`media:${frame[8].toString(16)}`);
+      return { status: 0, rawHex: "80106f00" };
+    },
+    async readCertificate(key) {
+      events.push(`cert:${key}`);
+      return { empty: key === "VARIANT" || key === "MDM_KEYS", data: Uint8Array.of(1, 2, 3, 4), blocks: 1 };
+    },
+    async selectAsic() { throw new Error("duplicate selectAsic must not be called"); },
+    async root() { throw new Error("duplicate root must not be called"); },
+    async openCertificateTable() { throw new Error("duplicate openCertificateTable must not be called"); },
+    async readStatus() {
+      events.push("status:52");
+      return { length: 28, subblocks: [], error: null, parseError: null };
+    },
+  };
+
+  let savedRpl = null;
+  const res = await runMediaFlash(planFor(source), session, {
+    backupRpl: true,
+    onRpl: (rpl) => { savedRpl = rpl; },
+  });
+  assert.ok(savedRpl);
+  assert.deepEqual(Object.keys(savedRpl.certs), ["NPC", "CCC", "HWC", "R&D", "PARTNERC"]);
+  assert.deepEqual(events.slice(0, 12), [
+    "framed:67",
+    "framed:60",
+    "media:61",
+    "cert:NPC",
+    "cert:CCC",
+    "cert:HWC",
+    "cert:R&D",
+    "cert:VARIANT",
+    "cert:PARTNERC",
+    "cert:MDM_KEYS",
+    "media:50",
+    "media:54",
+  ]);
+  assert.equal(events.filter((e) => e === "media:61").length, 1);
+  assert.equal(res.written.length, 1);
+});
+
+test("switchBootedToNormal sends ISI setMode(normal) when phone reboots into local mode", async () => {
+  const writes = [];
+  const usb = new EventTarget();
+  const alt0 = { alternateSetting: 0, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [] };
+  const alt1 = { alternateSetting: 1, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+    { type: "bulk", direction: "in", endpointNumber: 5, packetSize: 512 },
+    { type: "bulk", direction: "out", endpointNumber: 4, packetSize: 512 },
+  ] };
+  const ctrlAlt = { alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 0xfe, interfaceProtocol: 0, endpoints: [] };
+  const config = {
+    configurationValue: 1,
+    interfaces: [
+      { interfaceNumber: 6, alternate: ctrlAlt, alternates: [ctrlAlt] },
+      { interfaceNumber: 7, alternate: alt0, alternates: [alt0, alt1] },
+    ],
+  };
+  const device = {
+    vendorId: 0x0421, productId: 0x0380, opened: false, configuration: config, configurations: [config],
+    async open() { this.opened = true; },
+    async selectConfiguration() {},
+    async claimInterface() {},
+    async selectAlternateInterface(_iface, alt) { config.interfaces[1].alternate = alt === 1 ? alt1 : alt0; },
+    async releaseInterface() {},
+    async close() { this.opened = false; },
+    async transferOut(_ep, data) {
+      writes.push(Buffer.from(data).toString("hex"));
+      return { status: "ok", bytesWritten: data.length };
+    },
+    async transferIn() {
+      const last = writes.at(-1);
+      if (last.startsWith("1b00101b")) {
+        const name = new Uint8Array(32);
+        name.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 26, 0, 1, 0, 0x16, 0]);
+        name.set(new TextEncoder().encode("Nokia E5-00\0"), 16);
+        return { status: "ok", data: new DataView(name.buffer) };
+      }
+      if (last.startsWith("1b001015") && last.slice(18, 20) === "02") {
+        const mode = Uint8Array.from(Buffer.from("1b1000150006073c01650505", "hex"));
+        return { status: "ok", data: new DataView(mode.buffer) };
+      }
+      if (last.startsWith("1b001015") && last.slice(18, 20) === "01") {
+        const ok = Uint8Array.from(Buffer.from("1b1000150006073c02640000", "hex"));
+        return { status: "ok", data: new DataView(ok.buffer) };
+      }
+      throw new Error(`unexpected ISI request ${last}`);
+    },
+  };
+  const res = await switchBootedToNormal(device, { usb, settleMs: 1, retryDelayMs: 1 });
+  assert.equal(res.attempted, true);
+  assert.equal(res.ok, true);
+  assert.equal(writes.length, 3);
+  assert.match(writes[2], /^1b00101500060007..010100$/);
 });

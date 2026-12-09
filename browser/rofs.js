@@ -5,6 +5,7 @@ const fold = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 const read = async (image, at, size) => new Uint8Array(await image.slice(at, at + size).arrayBuffer());
 const validName = (name) => name && name.length <= 255 && name !== "." && name !== ".." && !/[\\/:*?"<>|\x00-\x1f]/.test(name);
+const validStoredName = (name) => name && name.length <= 255 && name !== "." && name !== ".." && !/[\\/*?"<>|\x00-\x1f]/.test(name);
 const fail = (message) => { throw new Error(`ROFS: ${message}`); };
 
 function entries(bytes, start, end, directory, visit) {
@@ -19,7 +20,7 @@ function entries(bytes, start, end, directory, visit) {
     }
     let name = "";
     for (let i = 0; i < nameLength; i++) { name += String.fromCharCode(data.getUint16(at + nameAt + i * 2, true)); }
-    if (!validName(name)) { fail("invalid entry name"); }
+    if (!validStoredName(name)) { fail("invalid entry name"); }
     visit({ name, raw: bytes.slice(at, at + entrySize), size: data.getUint32(at + 20, true), address: data.getUint32(at + 24, true) });
     at += align(length);
   }

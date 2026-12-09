@@ -1,12 +1,14 @@
-import { WebUsbTransport } from "./webusb.js";
+import { WebUsbTransport, clearQuarantine } from "./webusb.js";
+import { IsiSession } from "./isi.js";
 import { RapuRomSession } from "./rapu-rom.js";
 import { romRoute } from "./rom-watch.js";
 import { buildBootLoader, executeBootLoader } from "./boot-loader.js";
-import { AdlSession, adlBootMediaRoute } from "./adl.js";
+import { AdlSession, CERT_TABLE_KEYS, adlBootMediaRoute, certificateRows, dumpRpl } from "./adl.js";
 import { buildFlashPlan } from "./flash-plan.js";
 import { certificateNameTable, certificateNames, prepareFurMetadataCommand } from "./flash-metadata.js";
 import { FpsxRecordPlanner } from "./fpsx-plan.js";
 import { closeSession, mediaPoll, phoneStatus } from "./media.js";
+import { normalProductIds, profileForDevice } from "./symbian-reboot.js";
 
 export class FlashError extends Error {
   constructor(message, code) {
@@ -87,8 +89,10 @@ export async function findReenumeratedDevice(usb = globalThis.navigator?.usb, {
   return null;
 }
 
-export function watchRestart(usb, { oldDevice } = {}) {
+export function watchRestart(usb, { oldDevice, normalPids = normalProductIds() } = {}) {
+  const normalSet = new Set(normalPids);
   const productIds = [];
+  let bootedDevice = null;
   let disconnected = false, disconnectedAt = null;
   const onDisconnect = (event) => {
     if (oldDevice && event.device !== oldDevice) return;
@@ -97,8 +101,9 @@ export function watchRestart(usb, { oldDevice } = {}) {
   };
   const onConnect = (event) => {
     const device = event.device;
-    if (device?.vendorId !== 0x0421 || productIds.includes(device.productId)) return;
-    productIds.push(device.productId);
+    if (device?.vendorId !== 0x0421) return;
+    if (normalSet.has(device.productId)) bootedDevice = device;
+    if (!productIds.includes(device.productId)) productIds.push(device.productId);
   };
   const attached = Boolean(usb && typeof usb.addEventListener === "function");
   if (attached) {
@@ -107,14 +112,16 @@ export function watchRestart(usb, { oldDevice } = {}) {
   }
   const snapshot = () => ({
     disconnected, productIds: [...productIds],
-    booted: productIds.includes(0x032f), flashMode: productIds.includes(0x0106),
+    booted: productIds.some((id) => normalSet.has(id)), flashMode: productIds.includes(0x0106),
   });
   const note = (device) => {
     if (device?.vendorId !== 0x0421 || device === oldDevice) return;
+    if (normalSet.has(device.productId)) bootedDevice ??= device;
     if (!productIds.includes(device.productId)) productIds.push(device.productId);
   };
   return {
     snapshot,
+    bootedDevice: () => bootedDevice,
     async wait({ signal, timeoutMs = 30000, settleMs = 3000 } = {}) {
       const started = Date.now();
       while (Date.now() - started < timeoutMs) {
@@ -140,6 +147,41 @@ export function watchRestart(usb, { oldDevice } = {}) {
   };
 }
 
+export async function switchBootedToNormal(device, {
+  usb = globalThis.navigator?.usb, signal, onProgress = () => {}, settleMs = 2000, retryDelayMs = 1500, attempts = 3,
+} = {}) {
+  if (!device) return { attempted: false, ok: false, reason: "no normal-mode USB device" };
+  const profile = profileForDevice(device);
+  if (!profile) return { attempted: false, ok: false, reason: "unsupported normal-mode USB device" };
+  await sleep(settleMs, signal);
+  let lastError = null;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    signal?.throwIfAborted();
+    let isi;
+    try {
+      clearQuarantine(device);
+      isi = await IsiSession.open(device, { usb, profile, signal, timeoutMs: 4000 });
+      const current = await isi.readMode({ signal, timeoutMs: 3000 }).catch(() => null);
+      if (current?.mode === "normal") {
+        onProgress({ step: "restart-normal", ok: true, alreadyNormal: true });
+        return { attempted: true, ok: true, alreadyNormal: true };
+      }
+      const reply = await isi.setMode("normal", { signal, timeoutMs: 4000 });
+      onProgress({ step: "restart-normal", ok: reply.ok, status: reply.status });
+      return { attempted: true, ok: reply.ok, status: reply.status };
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      lastError = error.message;
+    } finally {
+      await isi?.close().catch(() => {});
+      clearQuarantine(device);
+    }
+    if (attempt + 1 < attempts) await sleep(retryDelayMs, signal);
+  }
+  onProgress({ step: "restart-normal", ok: false, error: lastError });
+  return { attempted: true, ok: false, error: lastError };
+}
+
 export async function openMedia(device, { usb = globalThis.navigator?.usb, signal, timeoutMs = 4000 } = {}) {
   const route = adlBootMediaRoute(device);
   if (!route) {
@@ -160,11 +202,16 @@ export async function openMedia(device, { usb = globalThis.navigator?.usb, signa
 }
 
 export async function runMediaFlash(plan, session, {
-  signal, onProgress = () => {}, skipUda = true, root,
+  signal, onProgress = () => {}, skipUda = true, selectedSlots,
+  restartMode = "normal", backupRpl = false, rplBanks = ["CMT"], onRpl, root,
 } = {}) {
   if (!plan || plan.kind !== "flash-plan") throw new TypeError("a flash plan is required");
   const emit = (row) => { try { onProgress(row); } catch { /* progress must not abort a write */ } };
-  const slots = plan.slots.filter((slot) => !skipUda || slot.slot !== "CNT1");
+  const allowed = selectedSlots ? new Set(selectedSlots) : null;
+  const slots = allowed
+    ? plan.slots.filter((slot) => allowed.has(slot.slot))
+    : plan.slots.filter((slot) => !skipUda || slot.slot !== "CNT1");
+  if (!slots.length) throw new FlashError("no flashable slots were selected", "PLAN");
   const written = [];
 
   const poll = await session.exchangeFramed(mediaPoll(), { signal, timeoutMs: 15000 });
@@ -173,13 +220,32 @@ export async function runMediaFlash(plan, session, {
   emit({ step: "phone-info", bytes: info.length });
 
   const names = new Set();
-  for (const image of plan.images ?? []) {
-    for (const name of certificateNames(image.firmware?.metadata ?? [])) names.add(name);
+  for (const slot of slots) {
+    for (const image of slot.images) {
+      const source = plan.images.find((row) => row.name === image.name);
+      for (const name of certificateNames(source?.firmware?.metadata ?? [])) names.add(name);
+    }
   }
-  if (names.size) {
-    const table = certificateNameTable([...names]);
+  const tableNames = names.size ? [...names] : (backupRpl ? [...CERT_TABLE_KEYS] : []);
+  if (tableNames.length) {
+    const table = certificateNameTable(tableNames);
     await session.sendMedia(table, { signal, timeoutMs: 15000 });
-    emit({ step: "cert-names", names: [...names], frameBytes: table.length, acknowledged: true });
+    emit({ step: "cert-names", names: tableNames, frameBytes: table.length, acknowledged: true });
+  }
+
+  let rpl = null;
+  if (backupRpl) {
+    try {
+      emit({ step: "rpl-backup-start", banks: rplBanks });
+      rpl = await dumpRpl(session, {
+        rows: certificateRows({ banks: rplBanks }), signal, skipHandshake: true,
+        onProgress: (row) => emit({ step: "rpl-cert", ...row }),
+      });
+      await onRpl?.(rpl);
+      emit({ step: "rpl-backup", certs: Object.keys(rpl.certs), empty: rpl.empty });
+    } catch (error) {
+      emit({ step: "rpl-backup-skipped", error: error.message });
+    }
   }
   for (const slot of slots) {
     for (const image of slot.images) {
@@ -250,32 +316,17 @@ export async function runMediaFlash(plan, session, {
     }
   }
   try {
-    const ack = await session.sendMedia(closeSession(), { signal, timeoutMs: 5000 });
-    emit({ step: "restart-ack", ack: ack.rawHex });
+    const ack = await session.sendMedia(closeSession(restartMode), { signal, timeoutMs: 5000 });
+    emit({ step: "restart-ack", mode: restartMode, ack: ack.rawHex });
   } catch (error) {
-    emit({ step: "restart-ack", error: error.message });
+    emit({ step: "restart-ack", mode: restartMode, error: error.message });
   }
-  return { written, slots: slots.map((slot) => slot.slot), flashVerified: false, hardwareVerified: false };
+  return { written, slots: slots.map((slot) => slot.slot), rpl, restartMode, flashVerified: false, hardwareVerified: false };
 }
 
-export async function directFlash({
-  device, packageEntries, plan: preparedPlan, loaders, template,
-  usb = globalThis.navigator?.usb, signal, selectDevice,
-  skipUda = true, coreOnly = false, onProgress = () => {},
-} = {}) {
-  if (!device || device.vendorId !== 0x0421 || device.productId !== 0x0106) {
-    throw new FlashError("direct flash needs the phone in 0421:0106 boot mode", "DEVICE");
-  }
-  if (!template) throw new FlashError("boot loader template is required", "TEMPLATE");
-  const plan = preparedPlan ?? await buildFlashPlan(packageEntries, {
-    signal, onProgress: (row) => onProgress({ step: "plan", ...row }),
-  });
-  const required = coreOnly ? ["MCU"] : ["MCU", "PPM1", "PPM2"];
-  const missing = required.filter((slot) => !plan.slots.some((row) => row.slot === slot));
-  if (missing.length) throw new FlashError(`package is missing ${missing.join(", ")}`, "PLAN");
-  if (plan.warnings.length) throw new FlashError(plan.warnings.join("; "), "PLAN");
-  const active = coreOnly ? { ...plan, slots: plan.slots.filter((slot) => slot.slot === "MCU") } : plan;
-  if (!plan.images.length || plan.images.some((image) => !image.blob)) throw new FlashError("package images are not attached to the plan", "PLAN");
+async function openBootMediaAfterLoader({
+  device, loaders, template, usb, signal, selectDevice, onProgress = () => {},
+}) {
   const boot = await openBootRom(device, { usb, signal });
   let transport = boot.transport;
   try {
@@ -313,15 +364,86 @@ export async function directFlash({
     sessionDevice = fresh;
     session = await openMedia(fresh, { usb, signal });
   }
-  const restartWatch = watchRestart(usb, { oldDevice: sessionDevice });
-  let result;
+  return { boot, session, sessionDevice };
+}
+
+export async function dumpRplBootMode({
+  device, loaders, template, usb = globalThis.navigator?.usb, signal,
+  selectDevice, banks = ["CMT", "APE"], restartMode = "normal", onProgress = () => {},
+} = {}) {
+  if (!device || device.vendorId !== 0x0421 || device.productId !== 0x0106) {
+    throw new FlashError("boot-mode RPL backup needs the phone in 0421:0106 boot mode", "DEVICE");
+  }
+  if (!template) throw new FlashError("boot loader template is required", "TEMPLATE");
+  const { boot, session } = await openBootMediaAfterLoader({
+    device, loaders, template, usb, signal, selectDevice, onProgress,
+  });
   try {
-    result = await runMediaFlash(active, session, { signal, onProgress, skipUda, root: boot.root });
+    const rpl = await dumpRpl(session, {
+      rows: certificateRows({ banks }), signal,
+      onProgress: (row) => onProgress({ step: "rpl-cert", ...row }),
+    });
+    if (restartMode) {
+      await session.sendMedia(closeSession(restartMode), { signal, timeoutMs: 5000 }).catch(() => {});
+    }
+    return { ...rpl, root: boot.root };
   } finally {
     await session.close().catch(() => {});
   }
-  const restart = await restartWatch.wait({ signal, timeoutMs: 30000 });
+}
+
+export async function directFlash({
+  device, packageEntries, plan: preparedPlan, loaders, template,
+  usb = globalThis.navigator?.usb, signal, selectDevice,
+  skipUda = true, coreOnly = false, selectedSlots, restartMode = "normal",
+  backupRpl = false, rplBanks = ["CMT"], onRpl, onProgress = () => {},
+} = {}) {
+  if (!device || device.vendorId !== 0x0421 || device.productId !== 0x0106) {
+    throw new FlashError("direct flash needs the phone in 0421:0106 boot mode", "DEVICE");
+  }
+  if (!template) throw new FlashError("boot loader template is required", "TEMPLATE");
+  const plan = preparedPlan ?? await buildFlashPlan(packageEntries, {
+    signal, onProgress: (row) => onProgress({ step: "plan", ...row }),
+  });
+  if (plan.warnings.length) throw new FlashError(plan.warnings.join("; "), "PLAN");
+  let active;
+  if (Array.isArray(selectedSlots)) {
+    if (!selectedSlots.length) throw new FlashError("select at least one partition slot to flash", "PLAN");
+    const chosen = new Set(selectedSlots);
+    const available = new Set(plan.slots.map((row) => row.slot));
+    const missing = [...chosen].filter((slot) => !available.has(slot));
+    if (missing.length) throw new FlashError(`package is missing ${missing.join(", ")}`, "PLAN");
+    active = { ...plan, slots: plan.slots.filter((slot) => chosen.has(slot.slot)) };
+  } else {
+    const required = coreOnly ? ["MCU"] : ["MCU", "PPM1", "PPM2"];
+    const missing = required.filter((slot) => !plan.slots.some((row) => row.slot === slot));
+    if (missing.length) throw new FlashError(`package is missing ${missing.join(", ")}`, "PLAN");
+    active = coreOnly ? { ...plan, slots: plan.slots.filter((slot) => slot.slot === "MCU") } : plan;
+  }
+  if (!plan.images.length || plan.images.some((image) => !image.blob)) throw new FlashError("package images are not attached to the plan", "PLAN");
+  const { boot, session, sessionDevice } = await openBootMediaAfterLoader({
+    device, loaders, template, usb, signal, selectDevice, onProgress,
+  });
+  const restartWatch = watchRestart(usb, { oldDevice: sessionDevice });
+  let result;
+  try {
+    result = await runMediaFlash(active, session, {
+      signal, onProgress, skipUda: Array.isArray(selectedSlots) ? false : skipUda,
+      selectedSlots, restartMode, backupRpl, rplBanks, onRpl, root: boot.root,
+    });
+  } finally {
+    await session.close().catch(() => {});
+  }
+  const restart = await restartWatch.wait({ signal, timeoutMs: 30000, settleMs: 15000 });
+  const bootedDevice = restartWatch.bootedDevice();
   restartWatch.stop();
-  onProgress({ step: "restart", ...restart });
-  return { ...result, restart, plan: active };
+  let normalMode = null;
+  if (restartMode === "normal" && restart.booted && bootedDevice) {
+    normalMode = await switchBootedToNormal(bootedDevice, { usb, signal, onProgress }).catch((error) => ({
+      attempted: true, ok: false, error: error.message,
+    }));
+  }
+  const restartReport = { ...restart, normalModeSent: Boolean(normalMode?.ok), normalMode };
+  onProgress({ step: "restart", ...restartReport });
+  return { ...result, restart: restartReport, plan: active };
 }

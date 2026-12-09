@@ -129,7 +129,7 @@ const KLockByte=0x2c;
 const KTocTokens=["SOS+CORE", "SOS*ENO", "SOS+ROFS", "SOS,ROFS"];
 const KExtendedTags=new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee]);
 
-async function crcPatchOffset(file, {signal}={}){
+export async function crcPatchOffset(file, {signal}={}){
 	if(file.size<9){return 17;}
 	const prefix=await bytes(file.slice(0, 9));
 	signal?.throwIfAborted();
@@ -269,12 +269,39 @@ export async function cookFolder(entries, mod, {keep=[], signal, onStatus=()=>{}
 	};
 }
 
-async function coreVersionFromFirmware(file, fw, {signal}={}){
-	const recs=fw.flash_records.filter(({kind, address, size})=>kind===0x17 && address+size>KRofs1)
+async function findRofs1Start(file, fw, {signal}={}){
+	const toc=await findPasubtoc(file, fw, {signal});
+	const sec=toc?.sections.find(({name})=>/^SOS.ROFS1$/.test(name));
+	if(!sec){return KRofs1;}
+	const base=toc.record.address+sec.start;
+	const end=base+sec.length;
+	const recs=fw.flash_records.filter(({kind, address, size})=>kind===0x17 && address+size>base && address<end)
 		.sort((a, b)=>a.address-b.address);
-	if(!recs.length || recs[0].address>KRofs1){return null;}
+	if(!recs.length){return KRofs1;}
+	const probeEnd=Math.min(end, base+0x4000);
+	const buf=new Uint8Array(probeEnd-base).fill(0xff);
+	for(const {address, size, data_offset} of recs){
+		if(address>=probeEnd){break;}
+		const from=Math.max(base, address), to=Math.min(probeEnd, address+size);
+		if(to>from){
+			buf.set(await bytes(file.slice(data_offset+from-address, data_offset+to-address)), from-base);
+		}
+	}
+	for(let i=0; i+4<=buf.length; i+=4){
+		if(buf[i]===0x52 && buf[i+1]===0x4f && buf[i+2]===0x46 && (buf[i+3]===0x53 || buf[i+3]===0x78 || buf[i+3]===0x58)){
+			return base+i;
+		}
+	}
+	return KRofs1;
+}
+
+async function coreVersionFromFirmware(file, fw, {signal}={}){
+	const rofs1At=await findRofs1Start(file, fw, {signal});
+	const recs=fw.flash_records.filter(({kind, address, size})=>kind===0x17 && address+size>rofs1At)
+		.sort((a, b)=>a.address-b.address);
+	if(!recs.length || recs[0].address>rofs1At){return null;}
 	const parts=[];
-	let at=KRofs1;
+	let at=rofs1At;
 	for(const {address, size, data_offset} of recs){
 		if(address>at){parts.push(new Uint8Array(address-at).fill(0xff));}
 		const from=Math.max(at, address);

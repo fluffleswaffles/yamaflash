@@ -101,6 +101,7 @@ test("grows a repacked image into new 0x17 records up to maxEnd and parses C8 er
   );
   const meta = [{ tag: 0xc8, size: c8.length, value_hex: Array.from(c8, (b) => b.toString(16).padStart(2, "0")).join("") }];
   assert.equal(eraseEndForRecord(meta, { asic: 0, memory_type: 3, partition: 0, address: 0x0cc80400 }), 0x107c0000);
+  assert.equal(eraseEndForRecord(meta, { asic: 0, memory_type: 3, partition: 1, address: 0x0cc80400 }), 0x107c0000);
   assert.equal(eraseEndForRecord(meta, { asic: 0, memory_type: 3, partition: 0, address: 0x107c0000 }), null);
 
   // Two contiguous records where the last one is shorter (like stock Nokia ROFS2)

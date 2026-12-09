@@ -380,12 +380,15 @@ export class AdlSession {
 
 export async function dumpRpl(session, {
   rows = certificateRows({ banks: ["CMT"] }), keys, signal, onProgress = () => {}, includeEmpty = false,
+  skipHandshake = false,
 } = {}) {
   const list = keys ? keys.map((key) => ({ key, base: key.replace(/_2nd$/, ""), bank: key.endsWith("_2nd") ? "APE" : "CMT" })) : rows;
   const certs = {}, empty = [];
-  await session.selectAsic({ signal });
-  await session.root({ signal });
-  await session.openCertificateTable({ signal });
+  if (!skipHandshake) {
+    await session.selectAsic({ signal });
+    await session.root({ signal });
+    await session.openCertificateTable({ signal });
+  }
   for (const row of list) {
     signal?.throwIfAborted();
     const result = await session.readCertificate(row.key, { signal });

@@ -14,7 +14,7 @@ export class FlashPlanError extends Error {
 
 export function classifyImage(name, firmware) {
   const text = lower(name);
-  if (text.includes("emmc") || text.includes("memorycard")) return "EMMC";
+  if (/(?:emmc|memorycard|(?:^|[_-])mc\d{2,}(?:[_.-]|$)|(?:^|[_-])mmc(?:[_.-]|$)|sdcard)/.test(text)) return "EMMC";
   if (text.includes("uda") || text.includes("cnt")) return "UDA";
   if (text.includes("eno") || text.includes("apeonly") || text.includes("ape_only")) return "ENO";
   if (text.includes("rofs2") || text.includes("ppm1")) return "PPM1";

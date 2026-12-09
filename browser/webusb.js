@@ -20,7 +20,18 @@ function available(usb) {
   return usb;
 }
 
-export function requestNokiaDevice({ usb = globalThis.navigator?.usb, productId } = {}) {
+export function clearQuarantine(device) {
+  if (!device || owners.has(device) || device.opened) return false;
+  return quarantinedDevices.delete(device);
+}
+
+export function requestNokiaDevice({ usb = globalThis.navigator?.usb, productId, productIds } = {}) {
+  if (productIds !== undefined) {
+    if (!Array.isArray(productIds) || !productIds.length) throw new TypeError("productIds must be a nonempty array");
+    return available(usb).requestDevice({
+      filters: productIds.map((id) => ({ vendorId: NOKIA_VID, productId: integer(id, 0, 65535, "productId") })),
+    });
+  }
   const filter = { vendorId: NOKIA_VID };
   if (productId !== undefined) filter.productId = integer(productId, 0, 65535, "productId");
   return available(usb).requestDevice({ filters: [filter] });

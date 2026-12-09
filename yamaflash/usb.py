@@ -13,6 +13,8 @@ PID_HINTS = {
     0x0105: "BB5 ADL loader (driver INF label)",
     0x0106: "USB ROM (driver INF label)",
     0x032f: "E6 normal-mode candidate",
+    0x0335: "E7 normal-mode candidate",
+    0x0380: "E5 normal-mode candidate",
 }
 
 

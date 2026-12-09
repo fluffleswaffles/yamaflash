@@ -43,3 +43,33 @@ test("a modified loader or root is refused", { skip: !haveLoaders }, () => {
   bad[bad.length - 1] ^= 1;
   assert.throws(() => buildBootLoader({ b0: bad, alg, root, template }), { code: "B0_HASH" });
 });
+
+test("builds boot loader steps for all RM-632 and RM-626 RAPUv11 root key hashes", { skip: !haveLoaders }, () => {
+  const e6Plan = buildBootLoader({ b0, alg, root, template });
+  const tplAlg = template.steps.filter((s) => s.type === "alg");
+  const genAlg = e6Plan.steps.filter((s) => s.type === "write" && s.setup.request === 0x60 && s.offset !== undefined);
+  assert.equal(genAlg.length, tplAlg.length);
+  for (let i = 0; i < tplAlg.length; i++) {
+    assert.equal(genAlg[i].setup.value, tplAlg[i].setup.value);
+    assert.equal(hex(genAlg[i].data), hex(alg.subarray(tplAlg[i].offset, tplAlg[i].offset + tplAlg[i].setup.length)));
+  }
+
+  for (const deviceRoot of [
+    // RM-632 (E5-00) & RM-626 (E7-00) RAPUv11 root key hashes
+    "25b977a055be9b5dec0c38a2a279c695",
+    "8e309b54da1adde27c2a035d63aacacd",
+    "b1a9ceadb5ce9cf9fb4f442150aa8e09",
+    "916f75217f32081248b15c38dfc8e81b",
+    "38f312750f686f9fc9b1b3778774a195",
+    "700370bcf8afbab25dd62dbd124fd9ce",
+    "46802b476c93a05cbaf76a64752086a9",
+    "da550b5baab517409088a3e4f3eb53ac",
+  ]) {
+    const plan = buildBootLoader({ b0, alg, root: unhex(deviceRoot), template });
+    assert.equal(plan.rootHex, deviceRoot);
+    assert.equal(plan.steps.length, e6Plan.steps.length);
+    const certHeader = plan.steps.find((s) => s.type === "write" && s.setup.request === 0x60 && s.data.length === 50);
+    assert.ok(certHeader, `missing PASUBTOC cert header for ${deviceRoot}`);
+    assert.equal(hex(certHeader.data.subarray(4, 20)), deviceRoot);
+  }
+});
