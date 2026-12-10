@@ -34,31 +34,18 @@ function fakes(overrides = {}) {
   return { deps, saved };
 }
 
-test("a failing certificate backup is reported and the reset of the backup still completes", async () => {
-  const status = [];
-  const { deps, saved } = fakes({
-    readRpl: async () => { throw new Error("certificate interface 0x01/0x81 not found"); },
-  });
-  const result = await backupNormalMode({ getDevices: async () => [normalDevice] }, {
-    onStatus: (line) => status.push(line),
-    deps,
-  });
-  assert.ok(status.some((line) => line === "certificate backup skipped: certificate interface 0x01/0x81 not found"),
-    `status was ${JSON.stringify(status)}`);
-  assert.equal(result.files.length, 2);
-  assert.ok(saved.includes("manifest.json"));
-});
-
-test("a successful certificate backup is added to the saved files and the manifest", async () => {
+test("normal-mode backup saves PM and PP without touching MTP interface 0 for RPL", async () => {
   const status = [];
   const { deps, saved } = fakes();
   const result = await backupNormalMode({ getDevices: async () => [normalDevice] }, {
     onStatus: (line) => status.push(line),
     deps,
   });
-  assert.equal(result.files.length, 3);
+  assert.ok(status.some((line) => /RPL certificates require boot mode/.test(line)),
+    `status was ${JSON.stringify(status)}`);
+  assert.equal(result.files.length, 2);
   assert.ok(saved.includes("manifest.json"));
-  assert.ok(status.includes("backup saved: 3 files"));
+  assert.ok(status.includes("backup saved: 2 files"));
 });
 
 test("the backup refuses to run against a phone that is still in flash mode", async () => {

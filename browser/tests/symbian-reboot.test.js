@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   encodeSymbianModeQuery, encodeSymbianReboot, decodeSymbianModeReply, rebootFromSymbian,
-  symbianRoute, deviceProfiles,
+  symbianRoute, phonetRoute, isBootProductId, deviceProfiles,
 } from "../symbian-reboot.js";
+import { IsiSession } from "../isi.js";
 import { WebUsbTransport } from "../webusb.js";
 import { captures, symbianUsb, modeReply } from "./fixtures/devices.js";
 
@@ -381,7 +382,7 @@ test("exclusive bulk exchange prevents unrelated bulk or control i/o", async () 
 });
 
 test("e5 and e7 profiles discover CDC Phonet bulk route dynamically without fixed interface numbers", () => {
-  for (const productId of [0x0380, 0x0335]) {
+  for (const productId of [0x0380, 0x0335, 0x0302, 0x03cd, 0x0312, 0x05ab, 0x0223, 0x01d0, 0x05c0, 0x0531, 0x05d1]) {
     const dev = {
       vendorId: 0x0421, productId,
       configurations: [{
@@ -440,4 +441,72 @@ test("dynamic Phonet route handles multiple alternates on one data interface but
     ] },
   );
   assert.throws(() => symbianRoute(dev), { code: "ROUTE" });
+});
+
+test("phonetRoute discovers Test/Local mode Series 60 devices on unknown service PIDs and opens ISI", async () => {
+  const usb = new EventTarget();
+  const dataAlt = {
+    alternateSetting: 1, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0,
+    endpoints: [
+      { type: "bulk", direction: "in", endpointNumber: 2, packetSize: 512 },
+      { type: "bulk", direction: "out", endpointNumber: 1, packetSize: 512 },
+    ],
+  };
+  const cfg = {
+    configurationValue: 1,
+    interfaces: [
+      { interfaceNumber: 0, alternates: [{ alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 2, interfaceProtocol: 1, endpoints: [] }] },
+      { interfaceNumber: 1, alternates: [{ alternateSetting: 0, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+        { type: "bulk", direction: "in", endpointNumber: 4, packetSize: 512 },
+        { type: "bulk", direction: "out", endpointNumber: 3, packetSize: 512 },
+      ] }] },
+      { interfaceNumber: 2, alternates: [{ alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 0xfe, interfaceProtocol: 0, endpoints: [] }] },
+      { interfaceNumber: 3, alternate: dataAlt, alternates: [
+        { alternateSetting: 0, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [] },
+        dataAlt,
+      ] },
+    ],
+  };
+  const serviceDevice = {
+    vendorId: 0x0421, productId: 0x0500, productName: "Series 60 devices", opened: false,
+    configuration: cfg, configurations: [cfg],
+    async open() { this.opened = true; },
+    async claimInterface() {},
+    async selectAlternateInterface() {},
+    async close() { this.opened = false; },
+    async transferOut(_ep, data) { return { status: "ok", bytesWritten: data.length }; },
+    async transferIn() {
+      const raw = new Uint8Array(28);
+      raw.set([0x1b, 0x10, 0, 0x1b, 0, 22, 0, 1, 0, 0x16, 0], 0);
+      raw.set(Buffer.from("Nokia E6-00\0"), 16);
+      return { status: "ok", data: new DataView(raw.buffer) };
+    },
+  };
+  assert.deepEqual(phonetRoute(serviceDevice), {
+    configurationValue: 1, interfaceNumber: 3, alternateSetting: 1, inEndpoint: 2, outEndpoint: 1,
+  });
+  const session = await IsiSession.open(serviceDevice, { usb });
+  assert.equal(session.phoneName, "Nokia E6-00");
+  await session.close();
+
+  assert.equal(isBootProductId(0x0106), true);
+  assert.equal(isBootProductId(0x0500), false);
+  assert.throws(() => phonetRoute({ ...serviceDevice, productId: 0x0106 }), { code: "DEVICE" });
+  const mtpOnly = {
+    vendorId: 0x0421, productId: 0x032e, productName: "Nokia E6-00",
+    configurations: [{
+      configurationValue: 1,
+      interfaces: [{
+        interfaceNumber: 0,
+        alternates: [{
+          alternateSetting: 0, interfaceClass: 6, interfaceSubclass: 1, interfaceProtocol: 1,
+          endpoints: [
+            { type: "bulk", direction: "in", endpointNumber: 1, packetSize: 512 },
+            { type: "bulk", direction: "out", endpointNumber: 1, packetSize: 512 },
+          ],
+        }],
+      }],
+    }],
+  };
+  assert.throws(() => phonetRoute(mtpOnly), { code: "ROUTE" });
 });

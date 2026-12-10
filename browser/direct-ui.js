@@ -1,10 +1,12 @@
 import { clearQuarantine, requestNokiaDevice } from "./webusb.js";
 import { IsiSession, dumpPm, dumpPp } from "./isi.js";
-import { AdlSession, adlMediaRoute, dumpRpl } from "./adl.js";
 import { backupFiles, mergeManifest } from "./backup.js";
-import { deviceProfiles, normalProductIds, profileForDevice, rebootFromSymbian, symbianRoute } from "./symbian-reboot.js";
+import {
+  deviceProfiles, isBootProductId, normalProductIds, phonetRoute, profileForDevice, rebootFromSymbian,
+} from "./symbian-reboot.js";
 import { directFlash } from "./flash-engine.js";
-import { buildFlashPlan } from "./flash-plan.js";
+import { buildFlashPlan, selectFolderImages } from "./flash-plan.js";
+export { selectFolderImages };
 import { cfwEntries } from "./cfw-ui.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -32,32 +34,6 @@ const LOADER_PATHS = {
   b0: LOADER_BASES.map((base) => loaderUrl(base, "RAPUv11_2nd.fg")),
   alg: LOADER_BASES.map((base) => loaderUrl(base, "RAPUv11_XSR17_alg.fg")),
 };
-
-const MEMORY_CARD_RE = /(?:emmc|memorycard|(?:^|[_-])mc\d{2,}(?:[_.-]|$)|(?:^|[_-])mmc(?:[_.-]|$)|sdcard)/i;
-
-export async function selectFolderImages(fileList) {
-  const all = [...fileList];
-  const depthOf = (file) => (file.webkitRelativePath ? file.webkitRelativePath.split("/").length : 1);
-  const vplExcluded = new Set();
-  for (const file of all) {
-    if (!/\.vpl$/i.test(file.name)) continue;
-    try {
-      const text = await file.text();
-      for (const match of text.matchAll(/<File>[\s\S]*?<Name>([^<]+)<\/Name>[\s\S]*?<FileSubType>MemoryCardContent<\/FileSubType>[\s\S]*?<\/File>/gi)) {
-        vplExcluded.add(match[1].trim().toLowerCase());
-      }
-    } catch { /* ignore unreadable vpl */ }
-  }
-  const candidates = all.filter((file) =>
-    /\.(fpsx|fpx)$/i.test(file.name) &&
-    !MEMORY_CARD_RE.test(file.name) &&
-    !vplExcluded.has(file.name.toLowerCase()));
-  if (!candidates.length) return [];
-  const minDepth = Math.min(...candidates.map(depthOf));
-  return candidates
-    .filter((file) => depthOf(file) === minDepth)
-    .map((file) => ({ name: file.name, blob: file }));
-}
 
 export function saveFile(name, data) {
   const url = URL.createObjectURL(new Blob([data]));
@@ -102,8 +78,6 @@ export async function backupNormalMode(usb, {
     readPp = dumpPp,
     toFiles = backupFiles,
     save = saveFile,
-    openAdl = (device, options) => AdlSession.open(device, options),
-    readRpl = dumpRpl,
   } = {},
 } = {}) {
   const granted = await usb.getDevices();
@@ -152,27 +126,7 @@ export async function backupNormalMode(usb, {
   } finally {
     await isi.close().catch(() => {});
   }
-  try {
-    const route = adlMediaRoute(device);
-    if (!route) throw new Error("certificate interface 0x01/0x81 not found in normal mode");
-    const adl = await openAdl(device, { route, signal });
-    try {
-      const rpl = await readRpl(adl, {
-        signal, onProgress: ({ key, bank, size, empty }) =>
-          onStatus(`certificate ${key} ${bank}: ${empty ? "absent" : `${size} bytes`}`),
-      });
-      rpl.phone = isi.phoneName;
-      const rplFiles = await toFiles(rpl);
-      for (const file of rplFiles) save(file.name, file.text ?? file.data);
-      files.push(...rplFiles);
-      manifest = mergeManifest(manifest, rplFiles.map((file) => file.meta));
-    } finally {
-      await adl.close().catch(() => {});
-    }
-  } catch (error) {
-    clearQuarantine(device);
-    onStatus(`certificate backup skipped: ${error.message}`);
-  }
+  onStatus("RPL certificates require boot mode and will be backed up before the first erase");
   save("manifest.json", encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`));
   onStatus(`backup saved: ${files.length} files`);
   return { device, files };
@@ -431,11 +385,15 @@ export function initDirectUi() {
             setStatus("restarting the phone into flash mode");
             try {
               clearQuarantine(normalDevice);
-              await rebootFromSymbian(normalDevice, symbianRoute(normalDevice), { usb: navigator.usb, signal });
+              const activeProfile = profileForDevice(normalDevice) ?? {
+                vendorId: 0x0421, normalProductId: normalDevice.productId, romProductId: 0x0106,
+                modeReplyId: 0x20, symbianState: 7, route: null,
+              };
+              await rebootFromSymbian(normalDevice, phonetRoute(normalDevice, activeProfile), { usb: navigator.usb, signal, profile: activeProfile });
             } catch (error) {
               if (error.name === "AbortError") return;
               append(stringify({ step: "auto-restart-failed", code: error.code ?? null, message: error.message }));
-              setStatus("automatic restart failed — put the phone into dead mode, click Select phone and choose it");
+              setStatus("automatic restart failed - put the phone into dead mode, click Select phone and choose it");
             }
           },
         });
@@ -510,9 +468,18 @@ export function initDirectUi() {
     try {
       const device = await requestNokiaDevice({});
       const id = device.productId;
-      const name = profileForDevice(device) ? "normal mode" : id === 0x0106 ? "flash mode" : "unknown mode";
-      setStatus(`the phone answers at 0421:${id.toString(16).padStart(4, "0")} (${name})`);
-      append(stringify({ step: "check", vendorId: device.vendorId, productId: id }));
+      let hasPhonet = false;
+      try { phonetRoute(device); hasPhonet = true; } catch {}
+      const name = profileForDevice(device)
+        ? "normal mode"
+        : isBootProductId(id)
+          ? "flash mode"
+          : hasPhonet
+            ? "service/Phonet mode"
+            : "unknown mode";
+      const label = device.productName ? ` "${device.productName}"` : "";
+      setStatus(`the phone answers at 0421:${id.toString(16).padStart(4, "0")}${label} (${name})`);
+      append(stringify({ step: "check", vendorId: device.vendorId, productId: id, productName: device.productName ?? null }));
     } catch (error) {
       setStatus(`phone check cancelled or failed: ${error.message}`);
     }

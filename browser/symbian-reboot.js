@@ -23,7 +23,73 @@ export const deviceProfiles = Object.freeze({
     modeReplyId: 0x20, symbianState: 7,
     route: null,
   }),
+  n8: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0302, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  c7: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x03cd, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  c601: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0312, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  x7: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x05ab, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  e72: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0223, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  e52: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x01d0, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  c5: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x03a7, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  c5_2: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0592, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  n6720c: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x011d, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  n500: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x05c0, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  n701: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x0531, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
+  n808: Object.freeze({
+    vendorId: 0x0421, normalProductId: 0x05d1, romProductId: 0x0106,
+    modeReplyId: 0x20, symbianState: 7,
+    route: null,
+  }),
 });
+
+export const BOOT_PRODUCT_IDS = Object.freeze([0x0103, 0x0104, 0x0105, 0x0106]);
+
+export function isBootProductId(productId) {
+  return BOOT_PRODUCT_IDS.includes(productId);
+}
 
 export function profileForDevice(device) {
   return Object.values(deviceProfiles).find((profile) =>
@@ -60,6 +126,77 @@ function isPhonetControl(iface) {
   return Boolean(iface?.alternates.some((alt) => alt.alternateSetting === 0 &&
     alt.interfaceClass === 2 && alt.interfaceSubclass === 0xfe && alt.interfaceProtocol === 0 &&
     alt.endpoints.length === 0));
+}
+
+function isAnyPhonetControl(iface) {
+  return Boolean(iface?.alternates.some((alt) => alt.interfaceClass === 2 && alt.interfaceSubclass === 0xfe));
+}
+
+function altFor(device, route) {
+  const config = device.configurations?.find((entry) => entry.configurationValue === route.configurationValue);
+  const iface = config?.interfaces.find((entry) => entry.interfaceNumber === route.interfaceNumber);
+  return iface?.alternates.find((entry) => entry.alternateSetting === route.alternateSetting) ?? null;
+}
+
+function pickBestRoute(device, candidates) {
+  if (candidates.length === 1) return candidates[0];
+  const packetOf = (route) => Math.max(0, ...(altFor(device, route)?.endpoints ?? []).map((ep) => ep.packetSize ?? 0));
+  return [...candidates].sort((left, right) => packetOf(right) - packetOf(left) || left.alternateSetting - right.alternateSetting)[0];
+}
+
+function uniqueRoute(device, candidates) {
+  const interfaces = new Set(candidates.map((route) => `${route.configurationValue}:${route.interfaceNumber}`));
+  return interfaces.size === 1 ? pickBestRoute(device, candidates) : null;
+}
+
+function describeInterfaces(device) {
+  return (device.configurations ?? []).flatMap((config) =>
+    config.interfaces.flatMap((iface) => iface.alternates.map((alt) => ({
+      iface: iface.interfaceNumber, alt: alt.alternateSetting,
+      cls: alt.interfaceClass, sub: alt.interfaceSubclass, proto: alt.interfaceProtocol,
+      eps: alt.endpoints.map((ep) => `${ep.direction}${ep.endpointNumber}:${ep.type}/${ep.packetSize ?? "?"}`),
+    }))));
+}
+
+export function phonetRoute(device, profile = profileFor(device)) {
+  if (!device || device.vendorId !== 0x0421 || isBootProductId(device.productId)) {
+    fail("phone is not in a Phonet-capable Symbian or service mode", "DEVICE");
+  }
+  if (profile?.route && device.productId === profile.normalProductId) {
+    try { return symbianRoute(device, profile); } catch {}
+  }
+  const routes = bulkRoutes(device);
+  const isDataBulk = (alt) => alt?.interfaceClass === 0x0a && alt.interfaceSubclass === 0 && alt.interfaceProtocol === 0 &&
+    alt.endpoints.length === 2 && alt.endpoints.every((ep) => ep.type === "bulk" && (ep.packetSize === undefined || [64, 512].includes(ep.packetSize)));
+
+  const adjacent = routes.filter((route) => {
+    const config = device.configurations?.find((entry) => entry.configurationValue === route.configurationValue);
+    const control = config?.interfaces.find((entry) => entry.interfaceNumber === route.interfaceNumber - 1);
+    return isAnyPhonetControl(control) && isDataBulk(altFor(device, route));
+  });
+  const matchedAdjacent = uniqueRoute(device, adjacent);
+  if (matchedAdjacent) return matchedAdjacent;
+
+  const sameConfig = routes.filter((route) => {
+    const config = device.configurations?.find((entry) => entry.configurationValue === route.configurationValue);
+    return Boolean(config?.interfaces.some(isAnyPhonetControl)) && isDataBulk(altFor(device, route));
+  });
+  const matchedSameConfig = uniqueRoute(device, sameConfig);
+  if (matchedSameConfig) return matchedSameConfig;
+
+  const hasPhonetControl = (device.configurations ?? []).some((config) => config.interfaces.some(isAnyPhonetControl));
+  if (!hasPhonetControl) {
+    const raw = routes.filter((route) => {
+      const alt = altFor(device, route);
+      return (alt?.interfaceClass === 0x0a || alt?.interfaceClass === 0xff) &&
+        alt.endpoints.length === 2 && alt.endpoints.every((ep) => ep.type === "bulk" && (ep.packetSize === undefined || [64, 512].includes(ep.packetSize)));
+    });
+    const matchedRaw = uniqueRoute(device, raw);
+    if (matchedRaw) return matchedRaw;
+  }
+
+  const pid = (device.productId ?? 0).toString(16).padStart(4, "0");
+  fail(`no Phonet bulk interface found on 0421:${pid} (${device.productName ?? "unknown"}): ${JSON.stringify(describeInterfaces(device))}`, "ROUTE");
 }
 
 export function symbianRoute(device, profile = profileFor(device)) {

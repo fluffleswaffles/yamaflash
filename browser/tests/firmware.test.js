@@ -140,3 +140,31 @@ test("progress is monotonic and ends at EOF", async () => {
   await assert.rejects(inspectFirmware(new Uint8Array()), /File or Blob/);
   await assert.rejects(inspect(raw, { onProgress: true }), /function/);
 });
+
+test("0xf3 (2-byte length) and 0xfa (subtype + 4-byte length) embedded loader metadata stream cleanly", async () => {
+  const f3Payload = new Uint8Array(300).fill(0x55);
+  const faPayload = new Uint8Array(70000).fill(0xaa);
+  const metadata = concat(
+    [0xf3, f3Payload.length >> 8, f3Payload.length & 0xff], f3Payload,
+    [0xfa, 0x00], word(faPayload.length), faPayload,
+    [0xf4, 4, 1, 2, 3, 4],
+  );
+  const raw = container(record(), metadata, 3);
+  const reads = [];
+  class BoundedBlob extends Blob {
+    async arrayBuffer() { throw new Error("must not buffer entire input"); }
+    slice(start, end) {
+      reads.push(end - start);
+      return super.slice(start, end);
+    }
+  }
+  const result = await inspectFirmware(new BoundedBlob([raw]));
+  assert.equal(result.record_count, 1);
+  assert.deepEqual(result.metadata.map((row) => [row.tag, row.size]), [
+    [0xf3, 300], [0xfa, 70000], [0xf4, 4],
+  ]);
+  assert.equal(result.metadata[1].subtype, 0);
+  assert.equal(result.metadata[1].value_hex, null);
+  assert.equal(result.sha256, createHash("sha256").update(raw).digest("hex"));
+  assert.ok(Math.max(...reads) <= 65536);
+});

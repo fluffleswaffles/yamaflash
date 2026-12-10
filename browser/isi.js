@@ -1,5 +1,5 @@
 import { WebUsbTransport, UsbTransportError } from "./webusb.js";
-import { deviceProfiles, profileForDevice, symbianRoute } from "./symbian-reboot.js";
+import { deviceProfiles, phonetRoute, profileForDevice } from "./symbian-reboot.js";
 
 const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const unhex = (text) => Uint8Array.from(text.match(/../g), (pair) => parseInt(pair, 16));
@@ -125,19 +125,21 @@ function decodePhoneInfoText(bytes) {
 
 export function parseMcuSw(raw) {
   if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
-  if (raw.length < 16 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
+  if (raw.length < 11 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
     throw new UsbTransportError(`invalid MCUSW reply: ${hex(raw)}`, "INFO_REPLY");
   }
   if (raw[10] !== 0) return { version: null, status: raw[10], rawHex: hex(raw) };
+  if (raw.length < 16) throw new UsbTransportError(`invalid MCUSW reply: ${hex(raw)}`, "INFO_REPLY");
   return { version: decodePhoneInfoText(phoneInfoSlice(raw, 16)), status: 0, rawHex: hex(raw) };
 }
 
 export function parseImei(raw) {
   if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
-  if (raw.length < 16 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
+  if (raw.length < 11 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
     throw new UsbTransportError(`invalid IMEI reply: ${hex(raw)}`, "INFO_REPLY");
   }
   if (raw[10] !== 0) return { imei: null, status: raw[10], rawHex: hex(raw) };
+  if (raw.length < 16) throw new UsbTransportError(`invalid IMEI reply: ${hex(raw)}`, "INFO_REPLY");
   const text = new TextDecoder("latin1").decode(phoneInfoSlice(raw, 12));
   const match = /\d{14,17}/.exec(text);
   return { imei: match ? match[0] : null, status: 0, rawHex: hex(raw) };
@@ -145,10 +147,11 @@ export function parseImei(raw) {
 
 export function parseProductCode(raw) {
   if (!(raw instanceof Uint8Array)) throw new TypeError("ISI reply must be Uint8Array");
-  if (raw.length < 16 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
+  if (raw.length < 11 || raw[0] !== 0x1b || raw[3] !== 0x1b) {
     throw new UsbTransportError(`invalid product code reply: ${hex(raw)}`, "INFO_REPLY");
   }
   if (raw[10] !== 0) return { productCode: null, status: raw[10], rawHex: hex(raw) };
+  if (raw.length < 16) throw new UsbTransportError(`invalid product code reply: ${hex(raw)}`, "INFO_REPLY");
   const text = decodePhoneInfoText(phoneInfoSlice(raw, 16));
   const match = text ? /[0-9A-Za-z]{6,10}/.exec(text) : null;
   return { productCode: match ? match[0] : text, status: 0, rawHex: hex(raw) };
@@ -216,7 +219,9 @@ export function parsePhoneName(raw) {
   if (raw.length < 12 || raw[0] !== 0x1b || raw[1] !== 0x10 || raw[2] !== 0 || raw[3] !== 0x1b) {
     throw new UsbTransportError(`unexpected phone name reply: ${hex(raw)}`, "ISI_REPLY");
   }
-  const text = raw.subarray(16).find((byte) => byte === 0) === -1 ? raw.subarray(16) : raw.subarray(16, 16 + raw.subarray(16).indexOf(0));
+  const tail = raw.subarray(16);
+  const nul = tail.indexOf(0);
+  const text = nul === -1 ? tail : tail.subarray(0, nul);
   return {
     name: new TextDecoder("latin1").decode(text),
     status: raw[10], rawHex: hex(raw),
@@ -225,16 +230,18 @@ export function parsePhoneName(raw) {
 
 export function parseBlockCount(raw) {
   if (!(raw instanceof Uint8Array)) throw new TypeError("reply must be Uint8Array");
-  if (raw.length < 16) throw new UsbTransportError("short PM count reply", "ISI_REPLY");
+  if (raw.length < 11) throw new UsbTransportError("short PM count reply", "ISI_REPLY");
   if (raw[10] === 0x04) return { count: 0, status: raw[10], rawHex: hex(raw) };
   if (raw[10] !== 0) return { count: 0, status: raw[10], rawHex: hex(raw) };
+  if (raw.length < 16) throw new UsbTransportError("short PM count reply", "ISI_REPLY");
   return { count: be16(raw, 14), status: 0, rawHex: hex(raw) };
 }
 
 export function parseRecordLength(raw) {
   if (!(raw instanceof Uint8Array)) throw new TypeError("reply must be Uint8Array");
-  if (raw.length < 20) throw new UsbTransportError("short PM length reply", "ISI_REPLY");
+  if (raw.length < 11) throw new UsbTransportError("short PM length reply", "ISI_REPLY");
   if (raw[10] !== 0) return { length: 0, status: raw[10], rawHex: hex(raw) };
+  if (raw.length < 20) throw new UsbTransportError("short PM length reply", "ISI_REPLY");
   return { length: be32(raw, 16), status: 0, rawHex: hex(raw) };
 }
 
@@ -250,9 +257,10 @@ export function parseRecordData(raw, length) {
 
 export function parsePp(raw) {
   if (!(raw instanceof Uint8Array)) throw new TypeError("reply must be Uint8Array");
-  if (raw.length < 18) throw new UsbTransportError("short PP reply", "ISI_REPLY");
+  if (raw.length < 11) throw new UsbTransportError("short PP reply", "ISI_REPLY");
   if (raw[10] === 0x02) return { rejected: true, value: null, status: raw[10], rawHex: hex(raw) };
   if (raw[10] !== 0) return { rejected: false, value: null, status: raw[10], rawHex: hex(raw) };
+  if (raw.length < 18) throw new UsbTransportError("short PP reply", "ISI_REPLY");
   return { rejected: false, value: raw[17], status: 0, rawHex: hex(raw) };
 }
 
@@ -293,14 +301,13 @@ export class IsiSession {
   }
 
   static async open(device, {
-    usb = globalThis.navigator?.usb, profile = profileForDevice(device) ?? deviceProfiles.e6, timeoutMs = 2500, signal,
+    usb = globalThis.navigator?.usb, profile = profileForDevice(device), route, timeoutMs = 2500, signal,
   } = {}) {
-    if (!profile) throw new UsbTransportError("unsupported phone profile", "PROFILE");
-    const route = symbianRoute(device, profile);
+    const selected = route ?? phonetRoute(device, profile);
     const transport = new WebUsbTransport(device, { usb, timeoutMs });
-    const session = new IsiSession(transport, profile);
-    session.route = route;
-    await transport.open(route, { signal, timeoutMs });
+    const session = new IsiSession(transport, profile ?? deviceProfiles.e6);
+    session.route = selected;
+    await transport.open(selected, { signal, timeoutMs });
     try {
       const raw = await session.request(encodePhoneName(0), { signal, timeoutMs, length: 512 });
       const parsed = parsePhoneName(raw);

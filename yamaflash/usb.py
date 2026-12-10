@@ -12,9 +12,22 @@ PID_HINTS = {
     0x0104: "ADL (driver INF label)",
     0x0105: "BB5 ADL loader (driver INF label)",
     0x0106: "USB ROM (driver INF label)",
+    0x011d: "6720c normal-mode candidate",
+    0x01d0: "E52 normal-mode candidate",
+    0x0223: "E72 normal-mode candidate",
+    0x0302: "N8 normal-mode candidate",
+    0x0312: "C6-01 normal-mode candidate",
     0x032f: "E6 normal-mode candidate",
     0x0335: "E7 normal-mode candidate",
     0x0380: "E5 normal-mode candidate",
+    0x03a7: "C5-00 normal-mode candidate",
+    0x03cd: "C7 normal-mode candidate",
+    0x0500: "Symbian service / USB HTI mode",
+    0x0531: "701 normal-mode candidate",
+    0x0592: "C5-00.2 normal-mode candidate",
+    0x05ab: "X7 normal-mode candidate",
+    0x05c0: "500 normal-mode candidate",
+    0x05d1: "808 normal-mode candidate",
 }
 
 

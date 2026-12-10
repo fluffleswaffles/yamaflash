@@ -91,16 +91,15 @@
 <h2>Backup &amp; Restore important sectors</h2>
 <p>Save PM (RF/calibration/simlock fields), PP (product profile), and RPL certificates (NPC, CCC, HWC, R&amp;D, VARIANT, PARTNERC, MDM_KEYS) without flashing. Keep the downloaded files safe!</p>
 <p>
-  <button id="backup-full">Full backup (PM + PP + RPL)</button>
+  <button id="backup-full">Backup PM + PP</button>
   <button id="backup-pm">Backup PM</button>
   <button id="backup-pp">Backup PP</button>
-  <button id="backup-rpl-normal">Backup RPL (normal mode)</button>
-  <button id="backup-rpl-boot">Backup RPL (boot / dead mode)</button>
+  <button id="backup-rpl-boot">Backup RPL (boot mode, read-only)</button>
   <button id="backup-boot-continue" hidden>Continue (select 0421:0106)</button>
   <button id="backup-cancel" disabled>Cancel</button>
 </p>
 <p>
-  <label>PM range <input id="backup-pm-start" type="number" value="0" min="0" max="65535" style="width:5rem"> –
+  <label>PM range <input id="backup-pm-start" type="number" value="0" min="0" max="65535" style="width:5rem"> -
     <input id="backup-pm-stop" type="number" value="999" min="0" max="65535" style="width:5rem"></label>
   <label><input id="backup-rpl-ape" type="checkbox"> Include APE (_2nd) certificate bank</label>
 </p>
@@ -117,7 +116,7 @@
 <pre id="backup-log"></pre>
 
 <h2>Service modes &amp; phone info</h2>
-<p>Read info or switch a connected Nokia E5 / E6 / E7 between Symbian modes (requires PC/Ovi Suite USB connection).</p>
+<p>Read info or switch a connected Nokia phone between Normal, Local, Test, and Flash modes (works in PC/Ovi Suite, Local, and Test modes).</p>
 <p>
   <button id="service-info">Read phone info</button>
   <button id="service-mode-normal">Normal mode</button>

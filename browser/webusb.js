@@ -2,6 +2,14 @@ const owners = new WeakMap();
 const quarantinedDevices = new WeakSet();
 const NOKIA_VID = 0x0421;
 
+function isWindows() {
+  const platform = globalThis.navigator?.userAgentData?.platform
+    || globalThis.navigator?.platform
+    || globalThis.navigator?.userAgent
+    || "";
+  return /^win|windows/i.test(platform);
+}
+
 export class UsbTransportError extends Error {
   constructor(message, code, cause) {
     super(message, { cause });
@@ -192,7 +200,16 @@ export class WebUsbTransport {
     };
     try {
       return await this.#operation("setup", async () => {
-        await this.#device.open();
+        try { await this.#device.open(); }
+        catch (cause) {
+          if (isWindows() && (cause?.name === "SecurityError" || /access denied/i.test(cause?.message ?? ""))) {
+            throw new UsbTransportError(
+              `WebUSB operation failed: ${cause.message || "Access denied"}. On Windows, run winusb.ps1 in PowerShell as Administrator to pre-install WinUSB for both normal mode and the 3-second 0421:0106 boot mode. Nokia Connectivity Cable Drivers block WebUSB even when PC Suite or Phoenix is closed`,
+              "IO", cause,
+            );
+          }
+          throw cause;
+        }
         guard();
         if (this.#device.configuration?.configurationValue !== selected.configurationValue) {
           await this.#device.selectConfiguration(selected.configurationValue);

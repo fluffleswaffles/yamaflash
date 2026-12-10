@@ -12,15 +12,59 @@ export class FlashPlanError extends Error {
   }
 }
 
+export const MEMORY_CARD_RE = /(?:emmc|memorycard|mcard|(?:^|[_-])mc\d{2,}(?:[_.-]|$)|(?:^|[_-])mmc(?:[_.-]|$)|sdcard|(?:^|[_.-])\d+gb?(?:[_.-]|$))/i;
+
+export async function selectFolderImages(fileList) {
+  const all = [...fileList];
+  const depthOf = (file) => (file.webkitRelativePath ? file.webkitRelativePath.split("/").length : 1);
+  const vplExcluded = new Set();
+  for (const file of all) {
+    if (!/\.vpl$/i.test(file.name)) continue;
+    try {
+      const text = await file.text();
+      for (const block of text.matchAll(/<File\b[^>]*>([\s\S]*?)<\/File>/gi)) {
+        if (!/<FileSubType>\s*MemoryCardContent\s*<\/FileSubType>/i.test(block[1])) continue;
+        const nameMatch = /<Name>([^<]+)<\/Name>/i.exec(block[1]);
+        if (nameMatch) vplExcluded.add(nameMatch[1].trim().toLowerCase());
+      }
+    } catch {}
+  }
+  const candidates = all.filter((file) =>
+    /\.(fpsx|fpx)$/i.test(file.name) &&
+    !MEMORY_CARD_RE.test(file.name) &&
+    !vplExcluded.has(file.name.toLowerCase()));
+  if (!candidates.length) return [];
+  const minDepth = Math.min(...candidates.map(depthOf));
+  return candidates
+    .filter((file) => depthOf(file) === minDepth)
+    .map((file) => ({ name: file.name, blob: file }));
+}
+
+function recordName(record) {
+  if (typeof record?.name_hex !== "string" || record.name_hex.length < 2) return "";
+  let out = "";
+  for (let at = 0; at + 1 < record.name_hex.length; at += 2) {
+    const code = parseInt(record.name_hex.slice(at, at + 2), 16);
+    if (code === 0) break;
+    out += String.fromCharCode(code);
+  }
+  return out;
+}
+
 export function classifyImage(name, firmware) {
   const text = lower(name);
-  if (/(?:emmc|memorycard|(?:^|[_-])mc\d{2,}(?:[_.-]|$)|(?:^|[_-])mmc(?:[_.-]|$)|sdcard)/.test(text)) return "EMMC";
-  if (text.includes("uda") || text.includes("cnt")) return "UDA";
-  if (text.includes("eno") || text.includes("apeonly") || text.includes("ape_only")) return "ENO";
-  if (text.includes("rofs2") || text.includes("ppm1")) return "PPM1";
-  if (text.includes("rofs3") || text.includes("ppm2")) return "PPM2";
-  if (text.includes("core") || text.includes("mcu")) return "CORE";
+  if (MEMORY_CARD_RE.test(text)) return "EMMC";
+  if (/(?:^|[_.-])(?:rofs2|ppm1)/.test(text)) return "PPM1";
+  if (/(?:^|[_.-])(?:rofs3|ppm2)/.test(text)) return "PPM2";
+  if (/(?:^|[_.-])(?:uda|cnt\d*)(?:[_.-]|$)/.test(text)) return "UDA";
+  if (/(?:^|[_.-])(?:eno|apeonly|ape_only|apeonlyeno)(?:[_.-]|$)|(?:^|[_.-])rm\d+eno(?:[_.-]|$)/.test(text)) return "ENO";
+  if (/(?:^|[_.-])(?:core|mcu)(?:[_.-]|$)/.test(text)) return "CORE";
   if (firmware.flash_records.some((record) => record.kind === 0x28)) return "CORE";
+  const names = firmware.flash_records.map(recordName).filter(Boolean);
+  if (names.some((entry) => /^SOS\*ENO/i.test(entry))) return "ENO";
+  if (names.some((entry) => /^SOS[+,]CORE$/i.test(entry))) return "CORE";
+  if (names.some((entry) => /^SOS[+,]ROFS2$/i.test(entry))) return "PPM1";
+  if (names.some((entry) => /^SOS[+,]ROFS3$/i.test(entry))) return "PPM2";
   const image = firmware.flash_records.find((record) => record.marker === 0x54);
   if (image?.kind === 0x17) return "PPM";
   return "UNKNOWN";

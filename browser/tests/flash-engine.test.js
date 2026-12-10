@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { directFlash, watchRestart, programSelections, runMediaFlash, switchBootedToNormal } from "../flash-engine.js";
+import { asicIdsFromMetadata, directFlash, watchRestart, programSelections, runMediaFlash, switchBootedToNormal } from "../flash-engine.js";
 import { inspectFirmware } from "../firmware.js";
 
 const hex = (value) => Buffer.from(value).toString("hex");
@@ -136,6 +136,7 @@ test("program selections keep every 0x54 record and only the phone's certificate
   assert.equal(selections[1].offset, 90);
   assert.equal(selections[1].length, 14);
   assert.throws(() => programSelections(image), { code: "CERT_ROOT" });
+  assert.throws(() => programSelections(image, { root: "00000000000000000000000000000000" }), { code: "CERT_ROOT" });
 });
 
 test("a 0x5d certificate record is sent as msgId 0x5d with its own header", async () => {
@@ -423,4 +424,66 @@ test("switchBootedToNormal sends ISI setMode(normal) when phone reboots into loc
   assert.equal(res.ok, true);
   assert.equal(writes.length, 3);
   assert.match(writes[2], /^1b00101500060007..010100$/);
+});
+
+test("switchBootedToNormal also handles service-mode Series 60 devices via dynamic Phonet discovery", async () => {
+  const writes = [];
+  const usb = new EventTarget();
+  const alt1 = { alternateSetting: 1, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [
+    { type: "bulk", direction: "in", endpointNumber: 2, packetSize: 512 },
+    { type: "bulk", direction: "out", endpointNumber: 1, packetSize: 512 },
+  ] };
+  const ctrl = { alternateSetting: 0, interfaceClass: 2, interfaceSubclass: 0xfe, interfaceProtocol: 0, endpoints: [] };
+  const config = {
+    configurationValue: 1,
+    interfaces: [
+      { interfaceNumber: 2, alternate: ctrl, alternates: [ctrl] },
+      { interfaceNumber: 3, alternate: alt1, alternates: [alt1] },
+    ],
+  };
+  const serviceDevice = {
+    vendorId: 0x0421, productId: 0x0500, productName: "Series 60 devices", opened: false,
+    configuration: config, configurations: [config],
+    async open() { this.opened = true; },
+    async selectConfiguration() {},
+    async claimInterface() {},
+    async selectAlternateInterface() {},
+    async releaseInterface() {},
+    async close() { this.opened = false; },
+    async transferOut(_ep, data) {
+      writes.push(Buffer.from(data).toString("hex"));
+      return { status: "ok", bytesWritten: data.length };
+    },
+    async transferIn() {
+      const last = writes.at(-1);
+      if (last.startsWith("1b00101b")) {
+        const name = new Uint8Array(32);
+        name.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 26, 0, 1, 0, 0x16, 0]);
+        name.set(new TextEncoder().encode("Nokia E6-00\0"), 16);
+        return { status: "ok", data: new DataView(name.buffer) };
+      }
+      if (last.startsWith("1b001015") && last.slice(18, 20) === "02") {
+        const mode = Uint8Array.from(Buffer.from("1b1000150006073c01650505", "hex"));
+        return { status: "ok", data: new DataView(mode.buffer) };
+      }
+      const ok = Uint8Array.from(Buffer.from("1b1000150006073c02640000", "hex"));
+      return { status: "ok", data: new DataView(ok.buffer) };
+    },
+  };
+  const res = await switchBootedToNormal(serviceDevice, { usb, settleMs: 1, retryDelayMs: 1 });
+  assert.equal(res.attempted, true);
+  assert.equal(res.ok, true);
+  const rejected = await switchBootedToNormal({ vendorId: 0x0421, productId: 0x0106 }, { usb, settleMs: 1 });
+  assert.equal(rejected.attempted, false);
+});
+
+test("asicIdsFromMetadata parses 8-byte 0xd4 hardware selection tables cleanly", () => {
+  const rapuv11 = asicIdsFromMetadata([{
+    tag: 0xd4,
+    value_hex: "084003192102001104400c192102001104",
+  }]);
+  assert.ok(rapuv11.has("4003192102001104"));
+  assert.ok(rapuv11.has("400c192102001104"));
+  assert.equal(rapuv11.has("0003192103002007"), false);
+  assert.equal(asicIdsFromMetadata([]), null);
 });

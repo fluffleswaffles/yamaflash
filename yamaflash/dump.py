@@ -377,13 +377,15 @@ class Isi:
         frame = bytearray(GET_BLOCK)
         frame[10:12] = field.to_bytes(2, "big")
         reply = self._send_read(frame)
-        if len(reply) < 16:
+        if len(reply) < 11:
             return {"count": 0, "status": None}
         status = reply[10]
         if status == 0x04:
             return {"count": 0, "status": status}
         if status != 0:
             return {"count": 0, "status": status}
+        if len(reply) < 16:
+            return {"count": 0, "status": None}
         return {"count": int.from_bytes(reply[14:16], "big"), "status": 0}
 
     def get_count(self, field: int) -> int:
@@ -394,10 +396,12 @@ class Isi:
         frame[10:12] = field.to_bytes(2, "big")
         frame[12:14] = record.to_bytes(2, "big")
         reply = self._send_read(frame)
-        if len(reply) < 20:
+        if len(reply) < 11:
             return {"length": 0, "status": None}
         if reply[10] != 0:
             return {"length": 0, "status": reply[10]}
+        if len(reply) < 20:
+            return {"length": 0, "status": None}
         return {"length": int.from_bytes(reply[16:20], "big"), "status": 0}
 
     def get_length(self, field: int, record: int) -> int:
@@ -422,12 +426,14 @@ class Isi:
         frame[8] = self._next_transaction()
         frame[16] = item & 0xFF
         reply = self._send_read(frame, timeout=1500)
-        if len(reply) < 18:
+        if len(reply) < 11:
             raise DumpError("short PP reply")
         if reply[10] == 0x02:
             return None
         if reply[10] != 0:
             raise DumpError("PP status %d" % reply[10])
+        if len(reply) < 18:
+            raise DumpError("short PP reply")
         return reply[17]
 
     def _next_transaction(self) -> int:

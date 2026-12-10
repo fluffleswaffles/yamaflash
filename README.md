@@ -16,6 +16,24 @@ npm start
 Open http://127.0.0.1:8080/browser/. Serve the project root, not `browser/`:
 the firmware checker imports `@noble/hashes` from `node_modules/`.
 
+On Windows, Chrome WebUSB can only open USB devices bound to Microsoft's
+`WinUSB` driver. Even when Nokia PC Suite, Ovi Suite, or Phoenix is closed,
+Windows still binds Nokia's Connectivity Cable Driver (`nmwcd`) or `usbccgp`,
+and `0421:0106` boot mode only stays connected for about 3 seconds (too short
+for manual driver tools). Run `browser/winusb.ps1` in 64-bit Windows PowerShell
+as Administrator before connecting or flashing:
+
+```powershell
+.\browser\winusb.ps1
+```
+
+The script generates a signed local WinUSB INF/CAT package using built-in
+Windows APIs, pre-installs WinUSB for both normal mode and `0421:0106` boot
+mode, and discards the signing private key immediately. If old Nokia signed
+drivers still take priority during the 3-second `0421:0106` window, run
+`.\browser\winusb.ps1 -RemoveNokiaDrivers`. To revert everything cleanly, run
+`.\browser\winusb.ps1 -Uninstall`.
+
 On Linux, WebUSB cannot detach kernel drivers. If `claimInterface` fails,
 check the selected interface with `lsusb -t` and close other apps using it
 (including an MTP mount). Do not unload USB/HID drivers or unbind the USB

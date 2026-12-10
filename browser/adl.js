@@ -159,7 +159,11 @@ function routeAlt(device, route) {
 }
 
 export function adlMediaRoute(device) {
-  return bulkRoutes(device).find((route) => route.outEndpoint === 0x01 && route.inEndpoint === 0x01) ?? null;
+  return bulkRoutes(device).find((route) => {
+    if (route.outEndpoint !== 0x01 || route.inEndpoint !== 0x01) return false;
+    const alt = routeAlt(device, route);
+    return alt?.interfaceClass === 0x0a || alt?.interfaceClass === 0xff || alt?.interfaceClass === undefined;
+  }) ?? null;
 }
 
 export function adlBootMediaRoute(device) {
@@ -266,15 +270,16 @@ export class AdlSession {
   }
 
   async selectAsic(options) {
-    return parseAsicReply(await this.exchangeFramed(unhex(RAPU_SEL_ASIC), options));
+    return parseAsicReply(await this.exchangeFramed(unhex(RAPU_SEL_ASIC), { timeoutMs: 15000, ...options }));
   }
 
   async root(options) {
-    return parseRootReply(await this.exchangeFramed(unhex(RAPU_GET_ROOT), options));
+    return parseRootReply(await this.exchangeFramed(unhex(RAPU_GET_ROOT), { timeoutMs: 15000, ...options }));
   }
 
   async openCertificateTable(options) {
-    return parseAdlAck(await this.exchange(encodeCertTable(CERT_TABLE_KEYS), 512, options));
+    const ack = await this.sendMedia(encodeCertTable(CERT_TABLE_KEYS), { timeoutMs: 15000, ...options });
+    return { accepted: ack.status === 0, ...ack };
   }
 
   async readCertificate(key, options) {

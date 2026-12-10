@@ -63,11 +63,40 @@ test("other setup failures are closed but remain quarantined", async () => {
   const { device, usb, route } = fixture();
   device.open = async () => { throw new DOMException("Access denied", "SecurityError"); };
   const transport = new WebUsbTransport(device, { usb });
-  await assert.rejects(transport.open(route), { code: "IO" });
+  await assert.rejects(transport.open(route), (error) => {
+    assert.equal(error.code, "IO");
+    assert.match(error.message, /Access denied/i);
+    assert.doesNotMatch(error.message, /Zadig/i);
+    return true;
+  });
   assert.equal(transport.snapshot.state, "closed");
   assert.equal(transport.snapshot.quarantined, true);
   assert.equal(clearQuarantine(device), true);
   assert.equal(transport.snapshot.quarantined, false);
+
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", { value: { platform: "Darwin" }, configurable: true });
+    const macTransport = new WebUsbTransport(device, { usb });
+    await assert.rejects(macTransport.open(route), (error) => {
+      assert.equal(error.code, "IO");
+      assert.doesNotMatch(error.message, /winusb\.ps1/i);
+      return true;
+    });
+    clearQuarantine(device);
+
+    Object.defineProperty(globalThis, "navigator", { value: { platform: "Win32" }, configurable: true });
+    const winTransport = new WebUsbTransport(device, { usb });
+    await assert.rejects(winTransport.open(route), (error) => {
+      assert.equal(error.code, "IO");
+      assert.match(error.message, /winusb\.ps1.*WinUSB/i);
+      return true;
+    });
+    clearQuarantine(device);
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+  }
 });
 
 test("failed cleanup is reported without hiding the claim error", async () => {

@@ -76,8 +76,25 @@ test("ADL check and ASIC replies are decoded without inventing fields", () => {
   assert.equal(root.rootHashHex.length, 18);
 });
 
-test("certificate media route uses 0x01/0x81 and the flash route follows 02/FE to 0A", () => {
-  const media = adlMediaRoute(symbianUsb());
+test("certificate media route ignores normal-mode MTP interface 0 and matches boot ADL 0x01/0x81", () => {
+  assert.equal(adlMediaRoute(symbianUsb()), null);
+  const bootAdl = {
+    vendorId: 0x0421, productId: 0x0106,
+    configurations: [{
+      configurationValue: 1,
+      interfaces: [{
+        interfaceNumber: 0,
+        alternates: [{
+          alternateSetting: 0, interfaceClass: 0x0a, interfaceSubclass: 0, interfaceProtocol: 0,
+          endpoints: [
+            { type: "bulk", direction: "out", endpointNumber: 1, packetSize: 512 },
+            { type: "bulk", direction: "in", endpointNumber: 1, packetSize: 512 },
+          ],
+        }],
+      }],
+    }],
+  };
+  const media = adlMediaRoute(bootAdl);
   assert.equal(media.outEndpoint, 1);
   assert.equal(media.inEndpoint, 1);
   assert.equal(media.interfaceNumber, 0);
@@ -186,6 +203,18 @@ test("status 1 means wait for the continuation, not a refusal", async () => {
   const result = await session.sendMedia(new Uint8Array(64), { timeoutMs: 1000 });
   assert.equal(result.status, 0);
   assert.equal(writes.length, 1);
+});
+
+test("openCertificateTable waits past status 1 continuation before accepting ACK", async () => {
+  const { session, writes } = sessionOver([
+    Uint8Array.of(0x81, 0x10, 0x6f, 0x00),
+    Uint8Array.of(0x80, 0x10, 0x6f, 0x00),
+  ]);
+  const ack = await session.openCertificateTable({ timeoutMs: 1000 });
+  assert.equal(ack.accepted, true);
+  assert.equal(ack.status, 0);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].length, 71);
 });
 
 test("a status 2 control frame is a typed media refusal", async () => {

@@ -119,7 +119,7 @@ function firstStageSteps(b0, root) {
     const data = prepared.body.slice(offset, offset + 0x1000);
     steps.push({
       type: "write",
-      setup: { requestType: "vendor", recipient: "device", request: 0x57, value: data.length === 0x1000 ? 1 : 0, index: 0 },
+      setup: { requestType: "vendor", recipient: "device", request: 0x57, value: offset + data.length < prepared.body.length ? 1 : 0, index: 0 },
       data, offset,
     });
   }

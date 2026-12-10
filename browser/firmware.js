@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 
-const EXTENDED_TAGS = new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee]);
+const EXTENDED_TAGS = new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee, 0xf3]);
+const EXTENDED4_TAGS = new Set([0xfa]);
 const CHUNK_SIZE = 65536;
 const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const be32 = (bytes, offset) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, false);
@@ -33,10 +34,28 @@ export async function inspectFirmware(file, { signal, onProgress } = {}) {
     const metadata = [];
     for (let index = 0; index < count; index++) {
       const [tag] = await read(1, bodyOffset);
-      const raw = await read(EXTENDED_TAGS.has(tag) ? 2 : 1, bodyOffset);
-      const length = raw.length === 2 ? (raw[0] << 8) | raw[1] : raw[0];
-      const value = await read(length, bodyOffset);
-      metadata.push({ tag, size: length, value_hex: hex(value) });
+      let length, subtype;
+      if (EXTENDED4_TAGS.has(tag)) {
+        const raw = await read(5, bodyOffset);
+        subtype = raw[0];
+        length = be32(raw, 1);
+      } else {
+        const raw = await read(EXTENDED_TAGS.has(tag) ? 2 : 1, bodyOffset);
+        length = raw.length === 2 ? (raw[0] << 8) | raw[1] : raw[0];
+      }
+      let valueHex = null;
+      if (length <= CHUNK_SIZE) {
+        const value = await read(length, bodyOffset);
+        valueHex = hex(value);
+      } else {
+        for (let remaining = length; remaining > 0;) {
+          const chunk = await read(Math.min(remaining, CHUNK_SIZE), bodyOffset);
+          remaining -= chunk.length;
+        }
+      }
+      const entry = { tag, size: length, value_hex: valueHex };
+      if (subtype !== undefined) entry.subtype = subtype;
+      metadata.push(entry);
     }
 
     if (position !== bodyOffset){ throw new Error("metadata count does not exhaust the header"); }

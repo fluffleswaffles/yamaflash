@@ -1,25 +1,38 @@
 import { clearQuarantine, requestNokiaDevice } from "./webusb.js";
 import { IsiSession, dumpPm, dumpPp, restorePm, restorePp } from "./isi.js";
-import { AdlSession, adlMediaRoute, certificateRows, dumpRpl } from "./adl.js";
 import { backupFiles, mergeManifest, parsePm, parsePp } from "./backup.js";
-import { deviceProfiles, normalProductIds, profileForDevice, rebootFromSymbian, symbianRoute } from "./symbian-reboot.js";
+import { isBootProductId, phonetRoute, profileForDevice, rebootFromSymbian } from "./symbian-reboot.js";
 import { dumpRplBootMode } from "./flash-engine.js";
 import { loadRapuLoaders, saveFile } from "./direct-ui.js";
 
 const $ = (selector) => document.querySelector(selector);
 const encoder = new TextEncoder();
 
-async function pickNormalDevice(usb = navigator.usb) {
-  const allowed = normalProductIds();
-  const granted = await usb.getDevices();
-  const existing = granted.find((device) => device.vendorId === 0x0421 && allowed.includes(device.productId));
-  return existing ?? requestNokiaDevice({ usb, productIds: allowed });
+function hasPhonetRoute(device) {
+  try {
+    phonetRoute(device);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-async function openNormalIsi(usb = navigator.usb, { signal } = {}) {
-  const device = await pickNormalDevice(usb);
+async function pickServiceDevice(usb = navigator.usb) {
+  const granted = await usb.getDevices();
+  const existing = granted.find((device) =>
+    device.vendorId === 0x0421 && !isBootProductId(device.productId) && hasPhonetRoute(device));
+  const device = existing ?? await requestNokiaDevice({ usb });
+  if (isBootProductId(device.productId)) {
+    const pid = device.productId.toString(16).padStart(4, "0");
+    throw new Error(`phone is in boot/flash mode (0421:${pid}). Use Backup RPL (boot mode) or Flash`);
+  }
+  return device;
+}
+
+async function openServiceIsi(usb = navigator.usb, { signal } = {}) {
+  const device = await pickServiceDevice(usb);
   clearQuarantine(device);
-  const profile = profileForDevice(device) ?? deviceProfiles.e6;
+  const profile = profileForDevice(device);
   const session = await IsiSession.open(device, { usb, profile, signal });
   return { device, profile, session };
 }
@@ -48,7 +61,7 @@ export function initServiceUi() {
 
   const busyButtons = [
     "#service-info", "#service-mode-normal", "#service-mode-local", "#service-mode-test", "#service-mode-flash",
-    "#backup-full", "#backup-pm", "#backup-pp", "#backup-rpl-normal", "#backup-rpl-boot",
+    "#backup-full", "#backup-pm", "#backup-pp", "#backup-rpl-boot",
     "#restore-preview", "#restore-write",
   ];
   const restoreFile = $("#restore-file");
@@ -104,6 +117,7 @@ export function initServiceUi() {
           cleanup();
           resolve(device);
         } catch (error) {
+          if (error.name === "NotFoundError") return;
           cleanup();
           reject(error);
         }
@@ -116,23 +130,24 @@ export function initServiceUi() {
       backupStatus.textContent = prompt;
       bootContinue.hidden = false;
       bootContinue.disabled = false;
-      bootContinue.addEventListener("click", onClick, { once: true });
+      bootContinue.addEventListener("click", onClick);
       signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 
   $("#service-info")?.addEventListener("click", () => withController(serviceStatus, async (signal) => {
-    serviceStatus.textContent = "connecting in normal mode…";
-    const { device, session } = await openNormalIsi(navigator.usb, { signal });
+    serviceStatus.textContent = "connecting to phone…";
+    const { device, session } = await openServiceIsi(navigator.usb, { signal });
     try {
       serviceStatus.textContent = "reading phone info…";
       const info = await session.readInfo({ signal });
       const out = {
         usb: `0421:${device.productId.toString(16).padStart(4, "0")}`,
+        productName: device.productName ?? null,
         ...info,
       };
       serviceResult.textContent = JSON.stringify(out, null, 2);
-      serviceStatus.textContent = `${info.phoneName ?? "Nokia"} (${info.mode ?? "unknown mode"})`;
+      serviceStatus.textContent = `${info.phoneName ?? device.productName ?? "Nokia"} (${info.mode ?? "unknown mode"})`;
     } finally {
       await session.close().catch(() => {});
     }
@@ -145,12 +160,12 @@ export function initServiceUi() {
   ]) {
     $(id)?.addEventListener("click", () => withController(serviceStatus, async (signal) => {
       serviceStatus.textContent = `switching phone to ${mode} mode…`;
-      const { session } = await openNormalIsi(navigator.usb, { signal });
+      const { session } = await openServiceIsi(navigator.usb, { signal });
       try {
         const reply = await session.setMode(mode, { signal });
         serviceResult.textContent = JSON.stringify({ requested: mode, ...reply }, null, 2);
         serviceStatus.textContent = reply.ok
-          ? `phone accepted ${mode} mode`
+          ? `phone accepted ${mode} mode. If USB reconnected, click a service button to select it`
           : `phone returned status ${reply.status} for ${mode} mode`;
       } finally {
         await session.close().catch(() => {});
@@ -159,10 +174,14 @@ export function initServiceUi() {
   }
 
   $("#service-mode-flash")?.addEventListener("click", () => withController(serviceStatus, async (signal) => {
-    serviceStatus.textContent = "connecting in normal mode to reboot into flash mode…";
-    const device = await pickNormalDevice(navigator.usb);
-    const profile = profileForDevice(device) ?? deviceProfiles.e6;
-    const route = symbianRoute(device, profile);
+    serviceStatus.textContent = "connecting to phone to reboot into flash mode…";
+    const device = await pickServiceDevice(navigator.usb);
+    clearQuarantine(device);
+    const profile = profileForDevice(device) ?? {
+      vendorId: 0x0421, normalProductId: device.productId, romProductId: 0x0106,
+      modeReplyId: 0x20, symbianState: 7, route: null,
+    };
+    const route = phonetRoute(device, profile);
     const report = await rebootFromSymbian(device, route, { usb: navigator.usb, signal, profile });
     serviceResult.textContent = JSON.stringify(report, null, 2);
     serviceStatus.textContent = "reboot command sent; phone disconnected for 0421:0106 flash mode";
@@ -178,7 +197,7 @@ export function initServiceUi() {
     backupLog.textContent = "";
     const { start, stop } = pmRange();
     backupStatus.textContent = `backing up PM fields ${start}..${stop}…`;
-    const { session } = await openNormalIsi(navigator.usb, { signal });
+    const { session } = await openServiceIsi(navigator.usb, { signal });
     try {
       const pm = await dumpPm(session, {
         start, stop, signal,
@@ -195,41 +214,17 @@ export function initServiceUi() {
   $("#backup-pp")?.addEventListener("click", () => withController(backupStatus, async (signal) => {
     backupLog.textContent = "";
     backupStatus.textContent = "backing up PP (0..254)…";
-    const { session } = await openNormalIsi(navigator.usb, { signal });
+    const { session } = await openServiceIsi(navigator.usb, { signal });
     try {
       const pp = await dumpPp(session, {
         first: 0, last: 254, signal,
         onProgress: ({ item, items }) => { backupStatus.textContent = `PP item ${item}/254 (${items} present)`; },
       });
       const files = await saveBackupSet([pp]);
-      logBackup(`PP saved: ${pp.items.length} items`);
+      logBackup(`PP saved: ${pp.items.length} items (${pp.absent.length} absent, ${pp.errors.length} errors)`);
       backupStatus.textContent = `PP backup saved (${files.length} files + manifest.json)`;
     } finally {
       await session.close().catch(() => {});
-    }
-  }));
-
-  $("#backup-rpl-normal")?.addEventListener("click", () => withController(backupStatus, async (signal) => {
-    backupLog.textContent = "";
-    backupStatus.textContent = "backing up RPL certificates (normal mode)…";
-    const device = await pickNormalDevice(navigator.usb);
-    const route = adlMediaRoute(device);
-    if (!route) throw new Error("certificate interface 0x01/0x81 not found in normal mode; use Boot-mode RPL backup");
-    const banks = $("#backup-rpl-ape")?.checked ? ["CMT", "APE"] : ["CMT"];
-    const adl = await AdlSession.open(device, { route, signal });
-    try {
-      const rpl = await dumpRpl(adl, {
-        rows: certificateRows({ banks }), signal,
-        onProgress: ({ key, bank, size, empty }) => {
-          const line = `${bank} ${key}: ${empty ? "absent" : `${size} bytes`}`;
-          backupStatus.textContent = line;
-          logBackup(line);
-        },
-      });
-      const files = await saveBackupSet([rpl]);
-      backupStatus.textContent = `RPL backup saved (${Object.keys(rpl.certs).length} certificates, ${files.length} files)`;
-    } finally {
-      await adl.close().catch(() => {});
     }
   }));
 
@@ -241,7 +236,7 @@ export function initServiceUi() {
       return r.json();
     });
     const loaders = await loadRapuLoaders(template);
-    const device = await selectBootPhone("put the phone into 0421:0106 boot/dead mode, click Continue, and select it", signal);
+    const device = await selectBootPhone("put the phone into 0421:0106 boot mode (dead mode or 'Reboot to flash mode'), click Continue, and select it", signal);
     const banks = $("#backup-rpl-ape")?.checked ? ["CMT", "APE"] : ["CMT"];
     const rpl = await dumpRplBootMode({
       device, loaders, template, usb: navigator.usb, signal, banks,
@@ -263,11 +258,9 @@ export function initServiceUi() {
     backupLog.textContent = "";
     const { start, stop } = pmRange();
     const dumps = [];
-    const { device, session } = await openNormalIsi(navigator.usb, { signal });
-    let phoneName = null;
+    const { session } = await openServiceIsi(navigator.usb, { signal });
     try {
-      phoneName = session.phoneName;
-      backupStatus.textContent = `full backup (1/3): PM ${start}..${stop}…`;
+      backupStatus.textContent = `backup (1/2): PM ${start}..${stop}…`;
       const pm = await dumpPm(session, {
         start, stop, signal,
         onProgress: ({ field, records }) => { backupStatus.textContent = `PM ${field}/${stop} (${records} records)`; },
@@ -275,37 +268,19 @@ export function initServiceUi() {
       dumps.push(pm);
       logBackup(`PM: ${pm.fields.length} fields, ${pm.records} records`);
 
-      backupStatus.textContent = "full backup (2/3): PP 0..254…";
+      backupStatus.textContent = "backup (2/2): PP 0..254…";
       const pp = await dumpPp(session, {
         first: 0, last: 254, signal,
         onProgress: ({ item, items }) => { backupStatus.textContent = `PP ${item}/254 (${items} present)`; },
       });
       dumps.push(pp);
-      logBackup(`PP: ${pp.items.length} items`);
+      logBackup(`PP: ${pp.items.length} items (${pp.absent.length} absent, ${pp.errors.length} errors)`);
     } finally {
       await session.close().catch(() => {});
     }
-    try {
-      const route = adlMediaRoute(device);
-      if (!route) throw new Error("certificate interface 0x01/0x81 not found in normal mode");
-      const banks = $("#backup-rpl-ape")?.checked ? ["CMT", "APE"] : ["CMT"];
-      const adl = await AdlSession.open(device, { route, signal });
-      try {
-        backupStatus.textContent = "full backup (3/3): RPL certificates…";
-        const rpl = await dumpRpl(adl, {
-          rows: certificateRows({ banks }), signal,
-          onProgress: ({ key, bank, size, empty }) => logBackup(`RPL ${bank} ${key}: ${empty ? "absent" : `${size} bytes`}`),
-        });
-        rpl.phone = phoneName;
-        dumps.push(rpl);
-      } finally {
-        await adl.close().catch(() => {});
-      }
-    } catch (error) {
-      logBackup(`RPL skipped in normal mode: ${error.message} (use Boot-mode RPL backup)`);
-    }
+    logBackup("RPL certificates require boot mode - use 'Backup RPL (boot mode)' for a read-only certificate backup");
     const files = await saveBackupSet(dumps);
-    backupStatus.textContent = `full backup saved (${files.length} files + manifest.json)`;
+    backupStatus.textContent = `PM + PP backup saved (${files.length} files + manifest.json)`;
   }));
 
   async function runRestore(dryRun, signal) {
@@ -327,7 +302,7 @@ export function initServiceUi() {
       backupStatus.textContent = "restore cancelled";
       return;
     }
-    const { session } = await openNormalIsi(navigator.usb, { signal });
+    const { session } = await openServiceIsi(navigator.usb, { signal });
     try {
       const res = isPp
         ? await restorePp(session, parsed, {

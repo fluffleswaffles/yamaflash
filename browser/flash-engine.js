@@ -8,7 +8,7 @@ import { buildFlashPlan } from "./flash-plan.js";
 import { certificateNameTable, certificateNames, prepareFurMetadataCommand } from "./flash-metadata.js";
 import { FpsxRecordPlanner } from "./fpsx-plan.js";
 import { closeSession, mediaPoll, phoneStatus } from "./media.js";
-import { normalProductIds, profileForDevice } from "./symbian-reboot.js";
+import { isBootProductId, normalProductIds, profileForDevice } from "./symbian-reboot.js";
 
 export class FlashError extends Error {
   constructor(message, code) {
@@ -28,16 +28,73 @@ export function programSelections(image, { root } = {}) {
     throw new FlashError("the package carries certificate blocks; the phone root identifier is required to pick one variant", "CERT_ROOT");
   }
   const wanted = typeof root === "string" ? root.toLowerCase() : null;
-  return image.firmware.flash_records
+  let keptCerts = 0;
+  const selections = image.firmware.flash_records
     .filter((record) => {
       if (record.marker === 0x54) return true;
       if (record.marker !== 0x5d) return false;
-      return typeof record.identifier_hex === "string" && record.identifier_hex.startsWith(wanted);
+      const match = typeof record.identifier_hex === "string" && record.identifier_hex.startsWith(wanted);
+      if (match) keptCerts++;
+      return match;
     })
     .map((record) => ({
       file: image.blob, offset: record.offset,
       length: record.data_offset + record.size - record.offset,
     }));
+  if (certs.length && !keptCerts) {
+    throw new FlashError(`package has no certificate variant matching phone root ${wanted}`, "CERT_ROOT");
+  }
+  return selections;
+}
+
+const LOADER_EXTENDED_TAGS = new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee, 0xf3]);
+
+function asicIdsFromD4Hex(valueHex) {
+  if (typeof valueHex !== "string" || valueHex.length < 18 || (valueHex.length & 1)) return null;
+  const stride = parseInt(valueHex.slice(0, 2), 16);
+  const body = valueHex.slice(2).toLowerCase();
+  if (stride !== 8 || body.length % 16 !== 0) return null;
+  const ids = new Set();
+  for (let at = 0; at < body.length; at += 16) ids.add(body.slice(at, at + 16));
+  return ids.size ? ids : null;
+}
+
+export function asicIdsFromMetadata(metadata) {
+  if (!Array.isArray(metadata)) return null;
+  const row = metadata.find((entry) => entry?.tag === 0xd4 && typeof entry.value_hex === "string");
+  return row ? asicIdsFromD4Hex(row.value_hex) : null;
+}
+
+function asicIdsFromContainer(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 9 || ![0xb0, 0xb1, 0xb2].includes(bytes[0])) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const bodyOffset = 5 + view.getUint32(1, false);
+  const count = view.getUint32(5, false);
+  if (bodyOffset < 9 || bodyOffset > bytes.length) return null;
+  let pos = 9;
+  for (let i = 0; i < count && pos < bodyOffset; i++) {
+    const tag = bytes[pos++];
+    let length;
+    if (tag === 0xfa) {
+      if (pos + 5 > bodyOffset) return null;
+      length = view.getUint32(pos + 1, false);
+      pos += 5;
+    } else if (LOADER_EXTENDED_TAGS.has(tag)) {
+      if (pos + 2 > bodyOffset) return null;
+      length = (bytes[pos] << 8) | bytes[pos + 1];
+      pos += 2;
+    } else {
+      if (pos + 1 > bodyOffset) return null;
+      length = bytes[pos++];
+    }
+    if (pos + length > bodyOffset) return null;
+    if (tag === 0xd4) {
+      const hexStr = Array.from(bytes.subarray(pos, pos + length), (b) => b.toString(16).padStart(2, "0")).join("");
+      return asicIdsFromD4Hex(hexStr);
+    }
+    pos += length;
+  }
+  return null;
 }
 
 export async function openBootRom(device, { usb, signal, timeoutMs = 4000 } = {}) {
@@ -53,7 +110,10 @@ export async function openBootRom(device, { usb, signal, timeoutMs = 4000 } = {}
   if (!report.identityReport?.identity?.rootIdentifier) {
     throw new FlashError("phone did not return a root identifier", "IDENTITY");
   }
-  return { transport, report, root: report.identityReport.identity.rootIdentifier };
+  return {
+    transport, report, root: report.identityReport.identity.rootIdentifier,
+    asicSelectionId: report.identityReport.identity.asicSelectionId?.toLowerCase() ?? null,
+  };
 }
 
 export async function uploadBootLoader({ transport, root, b0, alg, template, signal, onProgress }) {
@@ -151,8 +211,10 @@ export async function switchBootedToNormal(device, {
   usb = globalThis.navigator?.usb, signal, onProgress = () => {}, settleMs = 2000, retryDelayMs = 1500, attempts = 3,
 } = {}) {
   if (!device) return { attempted: false, ok: false, reason: "no normal-mode USB device" };
-  const profile = profileForDevice(device);
-  if (!profile) return { attempted: false, ok: false, reason: "unsupported normal-mode USB device" };
+  if (device.vendorId !== 0x0421 || isBootProductId(device.productId)) {
+    return { attempted: false, ok: false, reason: "unsupported normal-mode USB device" };
+  }
+  const profile = profileForDevice(device) ?? undefined;
   await sleep(settleMs, signal);
   let lastError = null;
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -325,12 +387,29 @@ export async function runMediaFlash(plan, session, {
 }
 
 async function openBootMediaAfterLoader({
-  device, loaders, template, usb, signal, selectDevice, onProgress = () => {},
+  device, loaders, template, plan, usb, signal, selectDevice, onProgress = () => {},
 }) {
   const boot = await openBootRom(device, { usb, signal });
   let transport = boot.transport;
   try {
-    onProgress({ step: "boot-loader", root: boot.root });
+    if (boot.asicSelectionId) {
+      const loaderAsics = asicIdsFromContainer(loaders?.b0);
+      if (loaderAsics && !loaderAsics.has(boot.asicSelectionId)) {
+        throw new FlashError(`phone ASIC ${boot.asicSelectionId} is not supported by this RAPUv11 boot loader`, "UNSUPPORTED_ASIC");
+      }
+      if (plan) {
+        for (const slot of plan.slots) {
+          for (const image of slot.images) {
+            const source = plan.images.find((row) => row.name === image.name);
+            const imageAsics = asicIdsFromMetadata(source?.firmware?.metadata);
+            if (imageAsics && !imageAsics.has(boot.asicSelectionId)) {
+              throw new FlashError(`${image.name} does not match phone ASIC ${boot.asicSelectionId}`, "ASIC_MISMATCH");
+            }
+          }
+        }
+      }
+    }
+    onProgress({ step: "boot-loader", root: boot.root, asicSelectionId: boot.asicSelectionId });
     await uploadBootLoader({
       transport, root: boot.root, b0: loaders.b0, alg: loaders.alg, template, signal,
       onProgress: (row) => onProgress({ step: "boot-loader", ...row }),
@@ -422,7 +501,7 @@ export async function directFlash({
   }
   if (!plan.images.length || plan.images.some((image) => !image.blob)) throw new FlashError("package images are not attached to the plan", "PLAN");
   const { boot, session, sessionDevice } = await openBootMediaAfterLoader({
-    device, loaders, template, usb, signal, selectDevice, onProgress,
+    device, loaders, template, plan: active, usb, signal, selectDevice, onProgress,
   });
   const restartWatch = watchRestart(usb, { oldDevice: sessionDevice });
   let result;

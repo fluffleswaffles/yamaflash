@@ -48,7 +48,7 @@ test("PM write declares the payload and appends it after the fixed header", () =
   assert.equal(hex(frame.subarray(20)), "01020304");
 });
 
-test("reply parsers follow the BEST status rules", () => {
+test("reply parsers follow the BEST status rules including 12-byte absent replies", () => {
   const count = new Uint8Array(16);
   count[10] = 0;
   count[14] = 0;
@@ -56,6 +56,9 @@ test("reply parsers follow the BEST status rules", () => {
   assert.equal(parseBlockCount(count).count, 3);
   count[10] = 4;
   assert.equal(parseBlockCount(count).count, 0);
+  const shortCountErr = unhex("1b10002300060d0000000400");
+  assert.deepEqual(parseBlockCount(shortCountErr), { count: 0, status: 4, rawHex: "1b10002300060d0000000400" });
+  assert.throws(() => parseBlockCount(unhex("1b10002300060d0000000000")), { code: "ISI_REPLY" });
   const length = new Uint8Array(20);
   length[16] = 0;
   length[17] = 0;
@@ -64,6 +67,9 @@ test("reply parsers follow the BEST status rules", () => {
   assert.equal(parseRecordLength(length).length, 0x144);
   length[10] = 7;
   assert.equal(parseRecordLength(length).length, 0);
+  const shortLenErr = unhex("1b10002300060d2a20000400");
+  assert.deepEqual(parseRecordLength(shortLenErr), { length: 0, status: 4, rawHex: "1b10002300060d2a20000400" });
+  assert.throws(() => parseRecordLength(unhex("1b10002300060d2a20000000")), { code: "ISI_REPLY" });
   assert.equal(hex(parseRecordData(reply(unhex("aabbcc")), 3).data), "aabbcc");
   assert.throws(() => parseRecordData(reply(unhex("aabb")), 3), { code: "ISI_REPLY" });
   const pp = new Uint8Array(18);
@@ -72,6 +78,9 @@ test("reply parsers follow the BEST status rules", () => {
   assert.equal(parsePp(pp).value, 33);
   pp[10] = 2;
   assert.equal(parsePp(pp).rejected, true);
+  const shortPpAbsent = unhex("1b10001b0006120005030200");
+  assert.deepEqual(parsePp(shortPpAbsent), { rejected: true, value: null, status: 2, rawHex: "1b10001b0006120005030200" });
+  assert.throws(() => parsePp(unhex("1b10001b0006120005030000")), { code: "ISI_REPLY" });
   const ppWrite = new Uint8Array(11);
   ppWrite[10] = 0;
   assert.equal(parsePpWrite(ppWrite).ok, true);
@@ -87,6 +96,10 @@ test("phone name is latin1 text after the fixed USB header", () => {
   raw.set([0x1b, 0x10, 0, 0x1b, 0, 6, 0, 1, 0, 0, 0], 0);
   raw.set(Buffer.from("Nokia E6-00\0"), 16);
   assert.equal(parsePhoneName(raw).name, "Nokia E6-00");
+  const noNul = new Uint8Array(27);
+  noNul.set([0x1b, 0x10, 0, 0x1b, 0, 21, 0, 1, 0, 0, 0], 0);
+  noNul.set(Buffer.from("Nokia E6-00"), 16);
+  assert.equal(parsePhoneName(noNul).name, "Nokia E6-00");
   assert.throws(() => parsePhoneName(new Uint8Array(8)), { code: "ISI_REPLY" });
 });
 
@@ -237,8 +250,8 @@ test("service mode and phone info frames match BEST Boots.pas vectors", () => {
   pcReply.set(pcText, 16);
   assert.equal(parseProductCode(pcReply).productCode, "059F1G2");
 
-  const errReply = new Uint8Array(16);
-  errReply.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 10, 0x05, 0x00, 0x01, 0x08, 0x01, 0x00]);
+  const errReply = new Uint8Array(12);
+  errReply.set([0x1b, 0x10, 0x00, 0x1b, 0x00, 6, 0x05, 0x00, 0x01, 0x08, 0x01, 0x00]);
   assert.equal(parseMcuSw(errReply).version, null);
   assert.equal(parseImei(errReply).imei, null);
   assert.equal(parseProductCode(errReply).productCode, null);

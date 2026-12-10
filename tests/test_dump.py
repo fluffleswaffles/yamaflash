@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from yamaflash.dump import (DumpError, READ_PP, dump_pm, dump_pp, cert_request, parse_cert_reply)
+from yamaflash.dump import (DumpError, Isi, READ_PP, dump_pm, dump_pp, cert_request, parse_cert_reply)
 
 
 class FakeIsi:
@@ -89,6 +89,19 @@ class DumpTests(unittest.TestCase):
             self.assertEqual(text[5:], ["0 0", "1 2", "2 4"])
             coverage = json.loads(Path(meta["coverage"]).read_text())
             self.assertEqual(coverage["absent"], [3])
+
+    def test_short_12_byte_absent_replies_are_not_errors(self):
+        isi = object.__new__(Isi)
+        isi._transaction = 2
+        replies = [
+            bytes.fromhex("1b10002300060d0000000400"),
+            bytes.fromhex("1b10002300060d2a20000400"),
+            bytes.fromhex("1b10001b0006120005030200"),
+        ]
+        isi._send_read = lambda frame, timeout=1500: replies.pop(0)
+        self.assertEqual(isi.get_count_ex(99), {"count": 0, "status": 4})
+        self.assertEqual(isi.get_length_ex(308, 0), {"length": 0, "status": 4})
+        self.assertIsNone(isi.read_pp(5))
 
 
 if __name__ == "__main__":

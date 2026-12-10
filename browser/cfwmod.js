@@ -127,7 +127,8 @@ export async function applyModule(image, mod, {keep=[], signal}={}){
 
 const KLockByte=0x2c;
 const KTocTokens=["SOS+CORE", "SOS*ENO", "SOS+ROFS", "SOS,ROFS"];
-const KExtendedTags=new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee]);
+const KExtendedTags=new Set([0xe1, 0xe4, 0xe5, 0xea, 0xee, 0xf3]);
+const KExtended4Tags=new Set([0xfa]);
 
 export async function crcPatchOffset(file, {signal}={}){
 	if(file.size<9){return 17;}
@@ -137,13 +138,19 @@ export async function crcPatchOffset(file, {signal}={}){
 	const dv=new DataView(prefix.buffer);
 	const bodyOffset=5+dv.getUint32(1, false), count=dv.getUint32(5, false);
 	if(bodyOffset<9 || bodyOffset>file.size){return 17;}
-	const hdr=await bytes(file.slice(0, bodyOffset));
+	const hdr=await bytes(file.slice(0, Math.min(bodyOffset, 65536)));
 	signal?.throwIfAborted();
 	let pos=9;
-	for(let i=0; i<count && pos<bodyOffset; i++){
+	for(let i=0; i<count && pos<hdr.length; i++){
 		const tag=hdr[pos++];
+		if(KExtended4Tags.has(tag)){
+			if(pos+5>hdr.length){break;}
+			const len=new DataView(hdr.buffer, hdr.byteOffset+pos+1, 4).getUint32(0, false);
+			pos+=5+len;
+			continue;
+		}
 		const ext=KExtendedTags.has(tag);
-		if(pos+(ext ? 2 : 1)>bodyOffset){break;}
+		if(pos+(ext ? 2 : 1)>hdr.length){break;}
 		const len=ext ? (hdr[pos]<<8)|hdr[pos+1] : hdr[pos];
 		pos+=ext ? 2 : 1;
 		if(pos+len>bodyOffset){break;}

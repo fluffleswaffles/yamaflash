@@ -1,11 +1,11 @@
 import {cookFolder, fetchModule, loadModule, moduleFromFiles} from "./cfwmod.js";
+import {selectFolderImages} from "./flash-plan.js";
 
 const KBundled=new URL("./e6cfw/", import.meta.url);
 const $=(id)=>document.querySelector("#cfw-"+id);
 let bundled=null, picked=null, cooked=null, busy=false, url=null, coreUrl=null, looking=true;
 
-const fpsxEntries=()=>[...document.querySelector("#direct-files").files]
-	.filter((f)=>/\.(fpsx|fpx)$/i.test(f.name) && !/emmc|memorycard/i.test(f.name)).map((f)=>({name: f.name, blob: f}));
+const fpsxEntries=()=>selectFolderImages(document.querySelector("#direct-files").files);
 const keep=()=>$("keep-splash").checked ? ["splash"] : [];
 const chosen=()=>picked ?? bundled;
 
@@ -52,7 +52,7 @@ function show(c){
 async function cook({signal, onStatus}={}){
 	if(cooked && cooked.keep===keep().join() && cooked.mod===chosen()){return cooked;}
 	forget();
-	const c=await cookFolder(fpsxEntries(), chosen(), {keep: keep(), signal, onStatus});
+	const c=await cookFolder(await fpsxEntries(), chosen(), {keep: keep(), signal, onStatus});
 	cooked={...c, keep: keep().join(), mod: chosen()};
 	show(cooked);
 	return cooked;
