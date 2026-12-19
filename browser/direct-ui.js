@@ -339,7 +339,7 @@ export function initDirectUi() {
         const missing = required.filter((slot) => !plan.slots.some((row) => row.slot === slot));
         if (missing.length) throw new Error(`package is missing ${missing.join(", ")}`);
       }
-      const targetRestart = restartMode?.value === "local" ? "local" : "normal";
+      const targetRestart = ["local", "test", "normal"].includes(restartMode?.value) ? restartMode.value : "normal";
       const wantBootRpl = Boolean(bootRpl?.checked);
       append(stringify({
         step: "flash-selection", preset: preset?.value ?? null,
@@ -427,9 +427,9 @@ export function initDirectUi() {
               else if (row.step === "program") setStatus(`written ${row.slot} at ${row.address}`);
               else if (row.step === "status") setStatus(`checking ${row.slot}`);
               else if (row.step === "restart") {
-                if (row.booted) setStatus(`the phone rebooted into ${targetRestart} mode`);
-                else if (row.flashMode) setStatus("the phone came back in flash mode; restart it by hand");
-                else if (row.disconnected) setStatus("the phone disconnected to reboot; check its screen");
+                if (row.booted || row.serviceMode) setStatus(`the phone rebooted into ${targetRestart} mode`);
+                else if (row.flashMode) setStatus("the phone came back in flash mode, restart it by hand");
+                else if (row.disconnected) setStatus("the phone disconnected to reboot, check its screen");
                 else setStatus("the phone did not leave flash mode");
               }
               progress.value = Math.min(99, progress.value + 1);
@@ -445,7 +445,7 @@ export function initDirectUi() {
         }
       }
       progress.value = 100;
-      if (report.restart?.booted) setStatus("flash completed and the phone is back in normal mode");
+      if (report.restart?.booted || report.restart?.serviceMode) setStatus(`flash completed and the phone restarted into ${targetRestart} mode`);
       else if (report.restart?.flashMode) setStatus("flash completed but the phone stayed in flash mode; restart it by hand");
       else if (report.restart?.disconnected) setStatus("flash completed; the phone disconnected to reboot. Check its screen.");
       else setStatus("flash commands completed, but the phone did not leave flash mode");

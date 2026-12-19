@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asicIdsFromMetadata, directFlash, watchRestart, programSelections, runMediaFlash, switchBootedToNormal } from "../flash-engine.js";
+import {
+  asicIdsFromMetadata, directFlash, watchRestart, programSelections,
+  rebootFromDeadMode, restartMediaSession, runMediaFlash, switchBootedToNormal,
+} from "../flash-engine.js";
 import { inspectFirmware } from "../firmware.js";
 
 const hex = (value) => Buffer.from(value).toString("hex");
@@ -97,7 +100,7 @@ test("one 0x54 message per FPSX record, never a re-cut record", async () => {
   }
   assert.equal(result.written.length, 2);
   assert.deepEqual(result.written.map((row) => row.address), [0, 1328128]);
-  assert.match(hex(session.media.at(-1)), /^0000000e01f000005301330102c8$/);
+  assert.match(hex(session.media.at(-1)), /^0000000e01f000005301330103c7$/);
 });
 
 test("a programming error reported by STATUS stops the flash before the restart", async () => {
@@ -486,4 +489,71 @@ test("asicIdsFromMetadata parses 8-byte 0xd4 hardware selection tables cleanly",
   assert.ok(rapuv11.has("400c192102001104"));
   assert.equal(rapuv11.has("0003192103002007"), false);
   assert.equal(asicIdsFromMetadata([]), null);
+});
+
+test("restartMediaSession sends handshake and 0x53 subblock 0x33 for normal, local, and test modes", async () => {
+  for (const [mode, code, expected] of [
+    ["local", 1, "0000000e01f000005301330101c9"],
+    ["test", 2, "0000000e01f000005301330102c8"],
+    ["normal", 3, "0000000e01f000005301330103c7"],
+  ]) {
+    const session = recorder();
+    const events = [];
+    const res = await restartMediaSession(session, mode, { onProgress: (row) => events.push(row.step) });
+    assert.equal(res.mode, mode);
+    assert.equal(res.code, code);
+    assert.equal(res.ack.ok, true);
+    assert.equal(session.framed.length, 2);
+    assert.equal(hex(session.framed[0].subarray(8)), "6700ff");
+    assert.equal(hex(session.framed[1].subarray(8)), "6001290100d4");
+    assert.equal(session.media.length, 1);
+    assert.equal(hex(session.media[0]), expected);
+    assert.deepEqual(events, ["media-poll", "phone-info", "restart-ack"]);
+  }
+  await assert.rejects(restartMediaSession(recorder(), "invalid"), { code: "MODE" });
+});
+
+test("restartMediaSession propagates MEDIA_NAK but tolerates immediate USB disconnect on reboot", async () => {
+  const nakSession = {
+    async exchangeFramed() { return new Uint8Array(11); },
+    async sendMedia() { throw Object.assign(new Error("refused"), { code: "MEDIA_NAK" }); },
+  };
+  await assert.rejects(restartMediaSession(nakSession, "test"), { code: "MEDIA_NAK" });
+
+  const dropSession = {
+    async exchangeFramed() { return new Uint8Array(11); },
+    async sendMedia() { throw new Error("device disconnected"); },
+  };
+  const res = await restartMediaSession(dropSession, "local");
+  assert.equal(res.mode, "local");
+  assert.equal(res.ack.ok, false);
+  assert.match(res.ack.error, /disconnected/);
+});
+
+test("rebootFromDeadMode validates mode, device PID, and template before USB I/O", async () => {
+  await assert.rejects(rebootFromDeadMode({
+    device: { vendorId: 0x0421, productId: 0x0106 }, mode: "bogus", template: {},
+  }), { code: "MODE" });
+  await assert.rejects(rebootFromDeadMode({
+    device: { vendorId: 0x0421, productId: 0x032f }, mode: "local", template: {},
+  }), { code: "DEVICE" });
+  await assert.rejects(rebootFromDeadMode({
+    device: { vendorId: 0x0421, productId: 0x0106 }, mode: "test",
+  }), { code: "TEMPLATE" });
+});
+
+test("watchRestart detects non-boot service-mode PIDs such as 0421:0500", async () => {
+  const usb = new EventTarget();
+  const old = { vendorId: 0x0421, productId: 0x0106 };
+  const watcher = watchRestart(usb, { oldDevice: old });
+  const waiting = watcher.wait({ timeoutMs: 5000, settleMs: 500 });
+  usb.dispatchEvent(Object.assign(new Event("disconnect"), { device: old }));
+  usb.dispatchEvent(Object.assign(new Event("connect"), { device: { vendorId: 0x0421, productId: 0x0500 } }));
+  const result = await waiting;
+  watcher.stop();
+  assert.equal(result.disconnected, true);
+  assert.equal(result.booted, false);
+  assert.equal(result.serviceMode, true);
+  assert.equal(result.flashMode, false);
+  assert.deepEqual(result.productIds, [0x0500]);
 });

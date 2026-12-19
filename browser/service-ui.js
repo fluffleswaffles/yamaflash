@@ -2,7 +2,7 @@ import { clearQuarantine, requestNokiaDevice } from "./webusb.js";
 import { IsiSession, dumpPm, dumpPp, restorePm, restorePp } from "./isi.js";
 import { backupFiles, mergeManifest, parsePm, parsePp } from "./backup.js";
 import { isBootProductId, phonetRoute, profileForDevice, rebootFromSymbian } from "./symbian-reboot.js";
-import { dumpRplBootMode } from "./flash-engine.js";
+import { dumpRplBootMode, rebootFromDeadMode } from "./flash-engine.js";
 import { loadRapuLoaders, saveFile } from "./direct-ui.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -17,14 +17,15 @@ function hasPhonetRoute(device) {
   }
 }
 
-async function pickServiceDevice(usb = navigator.usb) {
+async function pickServiceDevice(usb = navigator.usb, { allowBoot = false } = {}) {
   const granted = await usb.getDevices();
   const existing = granted.find((device) =>
-    device.vendorId === 0x0421 && !isBootProductId(device.productId) && hasPhonetRoute(device));
+    device.vendorId === 0x0421 && !isBootProductId(device.productId) && hasPhonetRoute(device))
+    ?? (allowBoot ? granted.find((device) => device.vendorId === 0x0421 && device.productId === 0x0106) : null);
   const device = existing ?? await requestNokiaDevice({ usb });
-  if (isBootProductId(device.productId)) {
+  if (!allowBoot && isBootProductId(device.productId)) {
     const pid = device.productId.toString(16).padStart(4, "0");
-    throw new Error(`phone is in boot/flash mode (0421:${pid}). Use Backup RPL (boot mode) or Flash`);
+    throw new Error(`phone is in boot/flash mode (0421:${pid}). Click Normal/Local/Test mode to reboot it, or use Backup RPL / Flash`);
   }
   return device;
 }
@@ -69,6 +70,7 @@ export function initServiceUi() {
   const cancelService = $("#service-cancel");
   const cancelBackup = $("#backup-cancel");
   const bootContinue = $("#backup-boot-continue");
+  const serviceBootContinue = $("#service-boot-continue");
 
   function refresh() {
     const busy = Boolean(controller);
@@ -104,11 +106,11 @@ export function initServiceUi() {
     }
   }
 
-  function selectBootPhone(prompt, signal) {
+  function selectBootPhone(prompt, signal, { statusEl = backupStatus, buttonEl = bootContinue } = {}) {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
-        bootContinue.hidden = true;
-        bootContinue.removeEventListener("click", onClick);
+        buttonEl.hidden = true;
+        buttonEl.removeEventListener("click", onClick);
         signal.removeEventListener("abort", onAbort);
       };
       const onClick = async () => {
@@ -127,10 +129,10 @@ export function initServiceUi() {
         reject(signal.reason ?? new DOMException("cancelled", "AbortError"));
       };
       signal.throwIfAborted();
-      backupStatus.textContent = prompt;
-      bootContinue.hidden = false;
-      bootContinue.disabled = false;
-      bootContinue.addEventListener("click", onClick);
+      statusEl.textContent = prompt;
+      buttonEl.hidden = false;
+      buttonEl.disabled = false;
+      buttonEl.addEventListener("click", onClick);
       signal.addEventListener("abort", onAbort, { once: true });
     });
   }
@@ -153,6 +155,50 @@ export function initServiceUi() {
     }
   }));
 
+  async function runDeadModeReboot(initialDevice, mode, signal) {
+    serviceStatus.textContent = "loading RAPU boot loaders…";
+    const template = await fetch("./loaders/rapu-boot-template.json").then((r) => {
+      if (!r.ok) throw new Error("cannot load RAPU boot template");
+      return r.json();
+    });
+    const loaders = await loadRapuLoaders(template);
+    const pickDead = (prompt) => selectBootPhone(prompt, signal, {
+      statusEl: serviceStatus, buttonEl: serviceBootContinue,
+    });
+    let device = initialDevice ?? await pickDead(
+      `put the phone into 0421:0106 dead/flash mode, click Continue, and select it to reboot into ${mode} mode`,
+    );
+    let report;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        report = await rebootFromDeadMode({
+          device, mode, loaders, template, usb: navigator.usb, signal,
+          selectDevice: () => pickDead("boot loader uploaded, click Continue and select the restarted 0421:0106 device"),
+          onProgress: (row) => {
+            if (row.step === "boot-loader") serviceStatus.textContent = "uploading RAPU boot loader…";
+            else if (row.step === "media-poll") serviceStatus.textContent = "opening ADL media session…";
+            else if (row.step === "restart-ack") serviceStatus.textContent = `sent ${mode} mode restart, waiting for phone…`;
+          },
+        });
+        break;
+      } catch (error) {
+        if (error.code !== "OPEN" || attempt >= 3 || !/disconnected/i.test(error.message)) throw error;
+        device = await pickDead("phone disconnected before opening 0421:0106, put it in dead mode, click Continue, and select it again");
+      }
+    }
+    serviceResult.textContent = JSON.stringify(report, null, 2);
+    const r = report.restart ?? {};
+    if (r.flashMode) {
+      serviceStatus.textContent = `sent ${mode} mode restart, but phone returned to 0421:0106 flash mode`;
+    } else if (r.booted || r.serviceMode) {
+      serviceStatus.textContent = `phone rebooted from dead mode into ${mode} mode`;
+    } else if (r.disconnected) {
+      serviceStatus.textContent = `sent ${mode} mode restart and phone disconnected to reboot. Check its screen`;
+    } else {
+      serviceStatus.textContent = `sent ${mode} mode restart command`;
+    }
+  }
+
   for (const [id, mode] of [
     ["#service-mode-normal", "normal"],
     ["#service-mode-local", "local"],
@@ -160,7 +206,14 @@ export function initServiceUi() {
   ]) {
     $(id)?.addEventListener("click", () => withController(serviceStatus, async (signal) => {
       serviceStatus.textContent = `switching phone to ${mode} mode…`;
-      const { session } = await openServiceIsi(navigator.usb, { signal });
+      const device = await pickServiceDevice(navigator.usb, { allowBoot: true });
+      if (isBootProductId(device.productId)) {
+        await runDeadModeReboot(device, mode, signal);
+        return;
+      }
+      clearQuarantine(device);
+      const profile = profileForDevice(device);
+      const session = await IsiSession.open(device, { usb: navigator.usb, profile, signal });
       try {
         const reply = await session.setMode(mode, { signal });
         serviceResult.textContent = JSON.stringify({ requested: mode, ...reply }, null, 2);
@@ -184,7 +237,7 @@ export function initServiceUi() {
     const route = phonetRoute(device, profile);
     const report = await rebootFromSymbian(device, route, { usb: navigator.usb, signal, profile });
     serviceResult.textContent = JSON.stringify(report, null, 2);
-    serviceStatus.textContent = "reboot command sent; phone disconnected for 0421:0106 flash mode";
+    serviceStatus.textContent = "reboot command sent, phone disconnected for 0421:0106 flash mode";
   }));
 
   function pmRange() {

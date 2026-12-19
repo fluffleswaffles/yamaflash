@@ -22,7 +22,8 @@ test("media poll, status and phone info match the simbaflash frames", () => {
   assert.equal(hex(mediaPoll()), "0000000b011000e36700ff");
   assert.equal(hex(statusPoll()), "0000000b011000e35200ff");
   assert.equal(hex(phoneStatus()), "0000000e011000e06001290100d4");
-  assert.equal(hex(closeSession()), "0000000e01f000005301330102c8");
+  assert.equal(hex(closeSession()), "0000000e01f000005301330103c7");
+  assert.equal(hex(closeSession("test")), "0000000e01f000005301330102c8");
   const value = unhex("0003000cc80000107bffff");
   assert.equal(hex(erasePartition(value)), "00000018011000d65001120b0003000cc80000107bffff81");
 });
@@ -59,11 +60,14 @@ test("program block is 28 bytes with the 19-byte head and pad", () => {
   assert.throws(() => programBlock(28, new Uint8Array(18), 0), TypeError);
 });
 
-test("restart builders stay byte-identical and support local mode", () => {
-  assert.equal(hex(restart()), "0000000e01f000005301330102c8");
-  assert.equal(hex(restart("normal")), "0000000e01f000005301330102c8");
+test("restart builders stay byte-identical and support local, test, and normal modes", () => {
+  assert.equal(hex(restart()), "0000000e01f000005301330103c7");
+  assert.equal(hex(restart("normal")), "0000000e01f000005301330103c7");
+  assert.equal(hex(restart("test")), "0000000e01f000005301330102c8");
   assert.equal(hex(restart("local")), "0000000e01f000005301330101c9");
   assert.equal(hex(closeSession("local")), "0000000e01f000005301330101c9");
+  assert.equal(hex(closeSession("test")), "0000000e01f000005301330102c8");
+  assert.equal(hex(closeSession("normal")), "0000000e01f000005301330103c7");
   assert.throws(() => restart("invalid"), TypeError);
   assert.equal(hex(flashMessage(MSG_ERASE, [{ kind: 0x12, data: unhex("0003000cc80000107bffff") }])),
     "5001120b0003000cc80000107bffff81");

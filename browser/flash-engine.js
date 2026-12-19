@@ -7,7 +7,7 @@ import { AdlSession, CERT_TABLE_KEYS, adlBootMediaRoute, certificateRows, dumpRp
 import { buildFlashPlan } from "./flash-plan.js";
 import { certificateNameTable, certificateNames, prepareFurMetadataCommand } from "./flash-metadata.js";
 import { FpsxRecordPlanner } from "./fpsx-plan.js";
-import { closeSession, mediaPoll, phoneStatus } from "./media.js";
+import { RESTART_MODES, closeSession, mediaPoll, phoneStatus } from "./media.js";
 import { isBootProductId, normalProductIds, profileForDevice } from "./symbian-reboot.js";
 
 export class FlashError extends Error {
@@ -172,7 +172,9 @@ export function watchRestart(usb, { oldDevice, normalPids = normalProductIds() }
   }
   const snapshot = () => ({
     disconnected, productIds: [...productIds],
-    booted: productIds.some((id) => normalSet.has(id)), flashMode: productIds.includes(0x0106),
+    booted: productIds.some((id) => normalSet.has(id)),
+    serviceMode: productIds.some((id) => !isBootProductId(id) && !normalSet.has(id)),
+    flashMode: productIds.includes(0x0106),
   });
   const note = (device) => {
     if (device?.vendorId !== 0x0421 || device === oldDevice) return;
@@ -191,7 +193,7 @@ export function watchRestart(usb, { oldDevice, normalPids = normalProductIds() }
           for (const device of granted) note(device);
         }
         const state = snapshot();
-        if (state.booted || state.flashMode) return { ...state, waitedMs: Date.now() - started };
+        if (state.booted || state.serviceMode || state.flashMode) return { ...state, waitedMs: Date.now() - started };
         if (state.disconnected && disconnectedAt !== null && Date.now() - disconnectedAt >= settleMs) {
           return { ...state, waitedMs: Date.now() - started };
         }
@@ -444,6 +446,86 @@ async function openBootMediaAfterLoader({
     session = await openMedia(fresh, { usb, signal });
   }
   return { boot, session, sessionDevice };
+}
+
+export async function restartMediaSession(session, mode = "normal", {
+  signal, onProgress = () => {}, skipHandshake = false,
+} = {}) {
+  if (!Object.hasOwn(RESTART_MODES, mode)) {
+    throw new FlashError(`unsupported restart mode: ${mode}`, "MODE");
+  }
+  const emit = (row) => { try { onProgress(row); } catch {} };
+  if (!skipHandshake) {
+    const poll = await session.exchangeFramed(mediaPoll(), { signal, timeoutMs: 15000 });
+    emit({ step: "media-poll", bytes: poll.length });
+    const info = await session.exchangeFramed(phoneStatus(), { signal, timeoutMs: 15000 });
+    emit({ step: "phone-info", bytes: info.length });
+  }
+  let ack = null;
+  try {
+    const res = await session.sendMedia(closeSession(mode), { signal, timeoutMs: 5000 });
+    ack = { ok: true, rawHex: res.rawHex };
+    emit({ step: "restart-ack", mode, code: RESTART_MODES[mode], ack: res.rawHex });
+  } catch (error) {
+    if (error?.name === "AbortError" || error?.code === "MEDIA_NAK") throw error;
+    ack = { ok: false, error: error.message };
+    emit({ step: "restart-ack", mode, code: RESTART_MODES[mode], error: error.message });
+  }
+  return { mode, code: RESTART_MODES[mode], ack };
+}
+
+export async function rebootFromDeadMode({
+  device, mode = "normal", loaders, template, usb = globalThis.navigator?.usb,
+  signal, selectDevice, waitForRestart = true, restartTimeoutMs = 30000, restartSettleMs = 5000,
+  onProgress = () => {},
+} = {}) {
+  if (!Object.hasOwn(RESTART_MODES, mode)) {
+    throw new FlashError(`unsupported restart mode: ${mode}`, "MODE");
+  }
+  if (!device || device.vendorId !== 0x0421 || device.productId !== 0x0106) {
+    throw new FlashError("dead-mode reboot needs the phone in 0421:0106 boot mode", "DEVICE");
+  }
+  if (!template) throw new FlashError("boot loader template is required", "TEMPLATE");
+  let boot = null, session = null, sessionDevice = device;
+  try {
+    ({ boot, session, sessionDevice } = await openBootMediaAfterLoader({
+      device, loaders, template, usb, signal, selectDevice, onProgress,
+    }));
+  } catch (error) {
+    const canTryMedia = error?.name !== "AbortError" &&
+      !["OPEN", "UNSUPPORTED_ASIC", "ASIC_MISMATCH", "MEDIA_SELECT"].includes(error?.code) &&
+      Boolean(adlBootMediaRoute(device));
+    if (!canTryMedia) throw error;
+    try {
+      clearQuarantine(device);
+      session = await openMedia(device, { usb, signal });
+      sessionDevice = device;
+    } catch {
+      throw error;
+    }
+  }
+  const restartWatch = waitForRestart ? watchRestart(usb, { oldDevice: sessionDevice }) : null;
+  let result;
+  try {
+    result = await restartMediaSession(session, mode, { signal, onProgress });
+  } finally {
+    await session.close().catch(() => {});
+  }
+  let restartReport = null;
+  if (restartWatch) {
+    try {
+      restartReport = await restartWatch.wait({ signal, timeoutMs: restartTimeoutMs, settleMs: restartSettleMs });
+    } finally {
+      restartWatch.stop();
+    }
+    onProgress({ step: "restart", mode, ...restartReport });
+  }
+  return {
+    ...result,
+    root: boot?.root ?? null,
+    asicSelectionId: boot?.asicSelectionId ?? null,
+    restart: restartReport,
+  };
 }
 
 export async function dumpRplBootMode({

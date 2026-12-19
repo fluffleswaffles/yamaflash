@@ -47,6 +47,7 @@
     <select id="direct-restart-mode">
       <option value="normal">Normal mode</option>
       <option value="local">Local mode (service)</option>
+      <option value="test">Test mode (service)</option>
     </select>
   </label></p>
   <p><label><input id="direct-boot-rpl" type="checkbox" checked> Backup RPL certificates (NPC/CCC/HWC/R&amp;D) in boot mode before first erase</label></p>
@@ -116,13 +117,14 @@
 <pre id="backup-log"></pre>
 
 <h2>Service modes &amp; phone info</h2>
-<p>Read info or switch a connected Nokia phone between Normal, Local, Test, and Flash modes (works in PC/Ovi Suite, Local, and Test modes).</p>
+<p>Read info or switch a connected Nokia phone between Normal, Local, Test, and Flash modes (works in PC/Ovi Suite, Local, Test, and dead/flash modes).</p>
 <p>
   <button id="service-info">Read phone info</button>
   <button id="service-mode-normal">Normal mode</button>
   <button id="service-mode-local">Local mode</button>
   <button id="service-mode-test">Test mode</button>
   <button id="service-mode-flash">Reboot to flash mode</button>
+  <button id="service-boot-continue" hidden>Continue (select 0421:0106)</button>
   <button id="service-cancel" disabled>Cancel</button>
 </p>
 <p id="service-status" role="status" aria-live="polite">ready</p>
